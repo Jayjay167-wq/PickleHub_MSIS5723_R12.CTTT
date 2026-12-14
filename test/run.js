@@ -68,7 +68,17 @@ before(async () => {
   db = new DatabaseSync(DB_FILE);
 });
 
-after(() => { server?.kill(); db?.close(); fs.rmSync(DB_FILE, { force: true }); });
+after(async () => {
+  db?.close();
+  // Windows keeps the file locked until the server process has really exited, so wait for it before deleting
+  if (server && server.exitCode === null) {
+    const exited = new Promise((resolve) => server.once('exit', resolve));
+    server.kill();
+    await exited;
+  }
+  try { fs.rmSync(DB_FILE, { force: true, maxRetries: 5, retryDelay: 200 }); }
+  catch { /* the file is in the temp folder; a leftover copy does not affect the results */ }
+});
 
 // ====================================================================== P1 – Account (UC01–UC04)
 test('TC01 UC01 register with valid data creates Account (email) and Customer', async () => {
