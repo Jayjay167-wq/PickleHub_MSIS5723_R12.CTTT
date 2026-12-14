@@ -179,6 +179,26 @@ test('TC13 UC03 is only for signed-out users', async () => {
   assert.equal(new URL(r.url).pathname, '/');
 });
 
+test('TC13a UC02 sign in ignores an external next= link (no open redirect)', async () => {
+  for (const next of ['//evil.example.com', '/\\evil.example.com']) {
+    const b = new Browser();
+    const r = await b.post('/sign-in?next=' + encodeURIComponent(next), { username: CUSTOMER[0], password: CUSTOMER[1] });
+    assert.equal(new URL(r.url).origin, new URL(BASE).origin);
+    assert.equal(new URL(r.url).pathname, '/');
+  }
+});
+
+test('TC13b UC03 OTP is cancelled after 5 wrong codes (BR07)', async () => {
+  const b = new Browser();
+  const otp = otpFrom((await b.post('/forgot-password', { email: 'an.nguyen@gmail.com' })).html);
+  const wrongOtp = otp === '000000' ? '111111' : '000000';
+  let r;
+  for (let i = 0; i < 5; i++) r = await b.post('/reset-password', { email: 'an.nguyen@gmail.com', otp: wrongOtp, newPassword: 'Court#2026', confirmPassword: 'Court#2026' });
+  assert.match(r.html, /Too many incorrect codes/);
+  r = await b.post('/reset-password', { email: 'an.nguyen@gmail.com', otp, newPassword: 'Court#2026', confirmPassword: 'Court#2026' });
+  assert.equal(r.status, 400); assert.match(r.html, /expired or was already used/);
+});
+
 test('TC14 UC04 update phone; email shown from Account', async () => {
   const b = await as(CUSTOMER);
   const p = await b.get('/profile');

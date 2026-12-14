@@ -17,6 +17,10 @@ const OTP_MINUTES = cfg.OTP_MINUTES;   // BR07
 const DEMO_SHOW_OTP = cfg.DEMO_MODE;   // demo only: show the OTP on screen because no real email is sent
 
 const clean = (s) => String(s ?? '').trim();
+// Only same-site paths such as /my-bookings; '//evil.com' and '/\\evil.com' would leave the site (open redirect)
+const safeNext = (next) => (typeof next === 'string' && /^\/(?![\/\\])/.test(next) ? next : null);
+const MAX_OTP_ATTEMPTS = 5;     // BR07: after 5 wrong codes the OTP is cancelled and a new one must be requested
+const otpAttempts = new Map();  // accountId -> wrong attempts for the current OTP
 const normPhone = (s) => clean(s).replace(/[\s.-]/g, '');
 
 function checkNewPassword(password, confirm, errors, field = 'password', confirmField = 'confirmPassword') {
@@ -116,7 +120,7 @@ const SignInController = {
       return res.html(SignInUI.displaySignInForm(req, username, 'Your account is locked, please contact the owner.'), 403);
 
     req.session.user = { accountId: account.accountId, role: account.role, name: SignInController.displayName(account) }; // createSession
-    const next = req.query.next && req.query.next.startsWith('/') ? req.query.next : null;
+    const next = safeNext(req.query.next);
     return res.redirect(next || HOME_BY_ROLE[account.role]);                                                             // getHomePageByRole
   },
 };
@@ -158,6 +162,7 @@ const ResetPasswordController = {
     const otp = ResetPasswordController.generateOtp();
     const expiresAt = new Date(Date.now() + OTP_MINUTES * 60000).toISOString();
     Account.setResetOtp(account.accountId, otp, expiresAt);          // only the hash is stored (BR07)
+    otpAttempts.delete(account.accountId);                           // a new OTP starts with a fresh attempt count
     EmailService.sendOtp(email, otp);
     req.flash('success', `An OTP has been sent to ${email}.` + (DEMO_SHOW_OTP ? ` (Demo: your OTP is ${otp})` : ''));
     return res.redirect('/reset-password?email=' + encodeURIComponent(email));
@@ -170,13 +175,24 @@ const ResetPasswordController = {
     if (!account) return res.redirect('/forgot-password');
     const errors = {};
     if (!Account.hasActiveOtp(account)) errors.otp = 'The OTP has expired or was already used. Please click "Resend OTP".';
-    else if (!Account.isOtpValid(account, otp)) errors.otp = 'The OTP is incorrect.';
+    else if (!Account.isOtpValid(account, otp)) {
+      const wrong = (otpAttempts.get(account.accountId) || 0) + 1;
+      if (wrong >= MAX_OTP_ATTEMPTS) {
+        Account.clearResetOtp(account.accountId);
+        otpAttempts.delete(account.accountId);
+        errors.otp = 'Too many incorrect codes. The OTP has been cancelled, please click "Resend OTP".';
+      } else {
+        otpAttempts.set(account.accountId, wrong);
+        errors.otp = `The OTP is incorrect. ${MAX_OTP_ATTEMPTS - wrong} attempt(s) left.`;
+      }
+    }
     checkNewPassword(newPassword, confirmPassword, errors, 'newPassword', 'confirmPassword');
     if (Object.keys(errors).length) return res.html(ResetPasswordUI.displayOtpForm(req, email, errors), 400);
     db.transaction(() => {
       Account.updatePassword(account.accountId, hashPassword(newPassword));
       Account.clearResetOtp(account.accountId);                       // one-time use
     });
+    otpAttempts.delete(account.accountId);
     req.flash('success', 'Password changed. Please sign in with your new password.');
     return res.redirect('/sign-in');
   },
