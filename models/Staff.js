@@ -1,0 +1,17 @@
+// Entity class Staff (with its Account).
+const db = require('../core/db');
+
+const Staff = {
+  all: () => db.prepare(`SELECT s.*, a.email, a.status FROM Staff s JOIN Account a ON a.accountId = s.accountId ORDER BY s.fullName`).all(),
+  findById: (staffId) => db.prepare(`SELECT s.*, a.email, a.status FROM Staff s JOIN Account a ON a.accountId = s.accountId WHERE s.staffId = ?`).get(staffId),
+  findByAccountId: (accountId) => db.prepare('SELECT * FROM Staff WHERE accountId = ?').get(accountId),
+  phoneUsed: (phone, excludeStaffId = null) => !!db.prepare(
+    'SELECT 1 FROM Staff WHERE phone = ? AND staffId IS NOT ? UNION SELECT 1 FROM Customer WHERE phone = ?').get(phone, excludeStaffId, phone),
+  create: (accountId, fullName, phone, shift) => db.prepare(
+    'INSERT INTO Staff (accountId, fullName, phone, shift) VALUES (?, ?, ?, ?)').run(accountId, fullName, phone, shift),
+  update: (staffId, fullName, phone, shift) => db.prepare(
+    'UPDATE Staff SET fullName = ?, phone = ?, shift = ? WHERE staffId = ?').run(fullName, phone, shift, staffId),
+  setAccountStatus: (accountId, status) => db.prepare('UPDATE Account SET status = ? WHERE accountId = ?').run(status, accountId),
+};
+
+module.exports = Staff;

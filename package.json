@@ -1,0 +1,15 @@
+{
+  "name": "picklehub",
+  "version": "2.0.0",
+  "description": "PickleHub – Pickleball court booking system (IS201 group project)",
+  "main": "server.js",
+  "private": true,
+  "engines": {
+    "node": ">=22.13"
+  },
+  "scripts": {
+    "start": "node --disable-warning=ExperimentalWarning server.js",
+    "reset-db": "node -e \"require('fs').rmSync('data/picklehub.db',{force:true});console.log('Database deleted. Run npm start to recreate it.')\"",
+    "test": "node --disable-warning=ExperimentalWarning --test test/run.js"
+  }
+}
