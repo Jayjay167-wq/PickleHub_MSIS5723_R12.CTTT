@@ -1,32 +1,33 @@
--- PickleHub relational schema, mapped from the Entity class diagram (Entities.mfj).
+-- PickleHub relational schema (SQLite runtime), mapped from Entity class diagram (Entities.mfj)
+-- and aligned with Chapter 3 Data Dictionary (Tables 3.12 - 3.23).
 -- Owner of this file: Khoa (P4). Other members ask Khoa before changing a table.
 PRAGMA foreign_keys = ON;
 
 CREATE TABLE Account (
-  accountId     INTEGER PRIMARY KEY AUTOINCREMENT,
-  username      TEXT    NOT NULL UNIQUE,              -- sign-in name (set to the email when the account is created)
-  passwordHash  TEXT    NOT NULL,
-  role          TEXT    NOT NULL CHECK (role IN ('CUSTOMER','STAFF','OWNER')),
-  status        TEXT    NOT NULL DEFAULT 'ACTIVE' CHECK (status IN ('ACTIVE','LOCKED')),
-  createdAt     TEXT    NOT NULL DEFAULT (datetime('now','localtime')),
-  passwordResetOtpHash    TEXT,                       -- UC03: hashed one-time OTP (BR07)
-  passwordResetExpiresAt  TEXT,                       -- UC03: OTP expiry, 5 minutes (BR07)
-  email         TEXT    NOT NULL UNIQUE               -- one email per account, for every role (UC01, UC03, UC17)
+  accountId               INTEGER PRIMARY KEY AUTOINCREMENT,
+  username                TEXT    NOT NULL UNIQUE,              -- sign-in name
+  passwordHash            TEXT    NOT NULL,
+  role                    TEXT    NOT NULL CHECK (role IN ('CUSTOMER','STAFF','OWNER')),
+  status                  TEXT    NOT NULL DEFAULT 'ACTIVE' CHECK (status IN ('ACTIVE','LOCKED')),
+  createdAt               TEXT    NOT NULL DEFAULT (datetime('now','localtime')),
+  passwordResetOtpHash    TEXT,                                 -- UC03: hashed one-time OTP (BR07)
+  passwordResetExpiresAt  TEXT,                                 -- UC03: OTP expiry, 5 minutes (BR07)
+  email                   TEXT    NOT NULL UNIQUE               -- unique across every role (UC01, UC03, UC17)
 );
 
 CREATE TABLE Customer (
   customerId  INTEGER PRIMARY KEY AUTOINCREMENT,
   accountId   INTEGER NOT NULL UNIQUE REFERENCES Account(accountId),
   fullName    TEXT    NOT NULL,
-  phone       TEXT    NOT NULL UNIQUE                -- email is stored in Account.email
+  phone       TEXT    NOT NULL UNIQUE                           -- email is stored in Account.email
 );
 
 CREATE TABLE Staff (
   staffId    INTEGER PRIMARY KEY AUTOINCREMENT,
   accountId  INTEGER NOT NULL UNIQUE REFERENCES Account(accountId),
   fullName   TEXT    NOT NULL,
-  phone      TEXT    NOT NULL UNIQUE,
-  shift      TEXT
+  phone      TEXT    UNIQUE,                                    -- optional phone number (Table 3.14, UC17)
+  shift      TEXT    NOT NULL
 );
 
 CREATE TABLE Court (
@@ -40,8 +41,8 @@ CREATE TABLE Court (
 
 CREATE TABLE TimeSlot (
   slotId     INTEGER PRIMARY KEY AUTOINCREMENT,
-  startTime  TEXT NOT NULL,   -- 'HH:MM'
-  endTime    TEXT NOT NULL
+  startTime  TEXT NOT NULL UNIQUE CHECK (startTime GLOB '[0-2][0-9]:00' AND startTime BETWEEN '06:00' AND '21:00'),
+  endTime    TEXT NOT NULL CHECK (endTime GLOB '[0-2][0-9]:00' AND CAST(substr(endTime, 1, 2) AS INTEGER) = CAST(substr(startTime, 1, 2) AS INTEGER) + 1)
 );
 
 CREATE TABLE PriceRule (
@@ -49,7 +50,7 @@ CREATE TABLE PriceRule (
   courtType     TEXT    NOT NULL CHECK (courtType IN ('INDOOR','OUTDOOR')),
   slotId        INTEGER NOT NULL REFERENCES TimeSlot(slotId),
   dayType       TEXT    NOT NULL CHECK (dayType IN ('WEEKDAY','WEEKEND')),
-  pricePerSlot  INTEGER NOT NULL,   -- VND
+  pricePerSlot  INTEGER NOT NULL CHECK (pricePerSlot > 0),      -- VND
   UNIQUE (courtType, slotId, dayType)
 );
 
@@ -57,28 +58,32 @@ CREATE TABLE Promotion (
   promotionId      INTEGER PRIMARY KEY AUTOINCREMENT,
   code             TEXT    NOT NULL UNIQUE,
   discountPercent  INTEGER NOT NULL CHECK (discountPercent BETWEEN 1 AND 100),
-  maxDiscount      INTEGER,
+  maxDiscount      INTEGER NOT NULL CHECK (maxDiscount > 0),
   startDate        TEXT    NOT NULL,
   endDate          TEXT    NOT NULL,
-  usageLimit       INTEGER,
+  usageLimit       INTEGER NOT NULL CHECK (usageLimit >= 1),
   usedCount        INTEGER NOT NULL DEFAULT 0,
-  status           TEXT    NOT NULL DEFAULT 'ACTIVE'
+  status           TEXT    NOT NULL DEFAULT 'ACTIVE' CHECK (status IN ('ACTIVE','INACTIVE')),
+  CHECK (endDate >= startDate),
+  CHECK (usedCount BETWEEN 0 AND usageLimit)
 );
 
 CREATE TABLE Booking (
   bookingId       INTEGER PRIMARY KEY AUTOINCREMENT,
-  customerId      INTEGER REFERENCES Customer(customerId),   -- NULL for walk-in (UC13)
+  customerId      INTEGER REFERENCES Customer(customerId),       -- NULL for walk-in (UC13)
   staffId         INTEGER REFERENCES Staff(staffId),
-  playDate        TEXT    NOT NULL,                          -- 'YYYY-MM-DD'; every BookingDetail of a booking is on this date
-  promotionId     INTEGER REFERENCES Promotion(promotionId), -- nullable, at most 1 promotion per booking (BR06)
+  playDate        TEXT    NOT NULL,                              -- 'YYYY-MM-DD'
+  promotionId     INTEGER REFERENCES Promotion(promotionId),     -- nullable, at most 1 promotion per booking (BR06)
   channel         TEXT    NOT NULL CHECK (channel IN ('ONLINE','WALK_IN')),
-  totalAmount     INTEGER NOT NULL DEFAULT 0,
+  totalAmount     INTEGER NOT NULL DEFAULT 0 CHECK (totalAmount >= 0),
   discountAmount  INTEGER NOT NULL DEFAULT 0,
   status          TEXT    NOT NULL CHECK (status IN ('PENDING_PAYMENT','CONFIRMED','CHECKED_IN','COMPLETED','EXPIRED','CANCELLED','NO_SHOW')),
   createdAt       TEXT    NOT NULL DEFAULT (datetime('now','localtime')),
-  holdExpiresAt   TEXT,                                      -- PENDING_PAYMENT holds its slots until this time (BR01)
+  holdExpiresAt   TEXT,                                          -- PENDING_PAYMENT holds its slots until this time (BR01)
   guestName       TEXT,
-  guestPhone      TEXT
+  guestPhone      TEXT,
+  CHECK (discountAmount BETWEEN 0 AND totalAmount),
+  CHECK ((channel = 'ONLINE' AND customerId IS NOT NULL) OR (channel = 'WALK_IN' AND customerId IS NULL))
 );
 CREATE INDEX idx_booking_date ON Booking (playDate, status);
 
@@ -87,22 +92,23 @@ CREATE TABLE BookingDetail (
   bookingId  INTEGER NOT NULL REFERENCES Booking(bookingId),
   courtId    INTEGER NOT NULL REFERENCES Court(courtId),
   slotId     INTEGER NOT NULL REFERENCES TimeSlot(slotId),
-  price      INTEGER NOT NULL
+  price      INTEGER NOT NULL CHECK (price >= 0),
+  UNIQUE (bookingId, courtId, slotId)
 );
 -- BR02 cannot be a simple UNIQUE key here because playDate is stored in Booking and only some statuses hold a slot.
--- The conflict check (court + playDate + slot) runs inside a BEGIN IMMEDIATE transaction (see core/db.js),
--- which takes the database write lock, so two bookings cannot take the same slot at the same time.
+-- The conflict check (court + playDate + slot) runs inside a BEGIN IMMEDIATE transaction (see core/db.js).
 CREATE INDEX idx_detail_slot ON BookingDetail (courtId, slotId);
 
 CREATE TABLE Payment (
   paymentId        INTEGER PRIMARY KEY AUTOINCREMENT,
   bookingId        INTEGER NOT NULL REFERENCES Booking(bookingId),
   method           TEXT    NOT NULL CHECK (method IN ('VNPAY','MOMO','CASH')),
-  amount           INTEGER NOT NULL,                  -- money actually collected, after discount
-  refundAmount     INTEGER NOT NULL DEFAULT 0,        -- total refunded so far (BR03, BR10); simulated, no gateway call
+  amount           INTEGER NOT NULL CHECK (amount >= 0),         -- money actually collected, after discount
+  refundAmount     INTEGER NOT NULL DEFAULT 0,                   -- total refunded so far (BR03, BR10)
   status           TEXT    NOT NULL CHECK (status IN ('PENDING','SUCCESS','FAILED','PARTIALLY_REFUNDED','REFUNDED')),
   transactionCode  TEXT,
-  paidAt           TEXT
+  paidAt           TEXT,
+  CHECK (refundAmount BETWEEN 0 AND amount)
 );
 
 CREATE TABLE Review (
@@ -113,5 +119,5 @@ CREATE TABLE Review (
   rating      INTEGER NOT NULL CHECK (rating BETWEEN 1 AND 5),
   comment     TEXT,
   createdAt   TEXT    NOT NULL DEFAULT (datetime('now','localtime')),
-  UNIQUE (bookingId, courtId)                        -- BR05: at most 1 review per court in a booking
+  UNIQUE (bookingId, courtId)                                    -- BR05: at most 1 review per court in a booking
 );
