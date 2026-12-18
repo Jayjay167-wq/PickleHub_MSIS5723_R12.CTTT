@@ -7,6 +7,7 @@ const { layout, esc, field } = require('../core/view');
 const { hashPassword, requireRole, HOME_BY_ROLE } = require('../core/auth');
 const Account = require('../models/Account');
 const Customer = require('../models/Customer');
+const Staff = require('../models/Staff');
 const EmailService = require('../core/emailService');
 
 const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
@@ -20,7 +21,6 @@ const clean = (s) => String(s ?? '').trim();
 // Only same-site paths such as /my-bookings; '//evil.com' and '/\\evil.com' would leave the site (open redirect)
 const safeNext = (next) => (typeof next === 'string' && /^\/(?![\/\\])/.test(next) ? next : null);
 const MAX_OTP_ATTEMPTS = 5;     // BR07: after 5 wrong codes the OTP is cancelled and a new one must be requested
-const otpAttempts = new Map();  // accountId -> wrong attempts for the current OTP
 const normPhone = (s) => clean(s).replace(/[\s.-]/g, '');
 
 function checkNewPassword(password, confirm, errors, field = 'password', confirmField = 'confirmPassword') {
@@ -62,8 +62,8 @@ const RegisterController = {
       password: req.body.password || '', confirmPassword: req.body.confirmPassword || '', agree: req.body.agree };
     const errors = RegisterController.validateInput(v);                       // step 4
     if (!Object.keys(errors).length) {                                        // step 5
-      if (Account.existsByEmail(v.email)) errors.email = 'This email is already registered. Sign in or reset your password.'; // Account.email, all roles
-      if (Customer.existsByPhone(v.phone)) errors.phone = 'This phone number is already registered.';                         // Customer profile
+      if (Account.existsByEmail(v.email) || Account.existsByUsername(v.email)) errors.email = 'This email is already registered. Sign in or reset your password.'; // Account.email, all roles
+      if (Staff.phoneUsed(v.phone)) errors.phone = 'This phone number is already registered.';                         // Customer profile
     }
     if (Object.keys(errors).length) return res.html(RegisterUI.displayRegisterForm(req, v, errors), 400);
 
@@ -83,9 +83,9 @@ const SignInUI = {
 <div class="split"><section class="hero"><h2>Welcome back!</h2>
 <p>Sign in to book courts and manage your bookings. Staff and owners use the same page and are taken to their own workspace.</p></section>
 <form class="card form" method="post" action="/sign-in${req.query.next ? '?next=' + encodeURIComponent(req.query.next) : ''}" novalidate>
-<h1>Sign in</h1><p class="sub">Use your email or phone number</p>
+<h1>Sign in</h1><p class="sub">Use your email, phone number or username</p>
 ${error ? `<div class="alert error">${esc(error)}</div>` : ''}
-${field('Email or phone number', 'username', username)}
+${field('Email, phone number or username', 'username', username)}
 ${field('Password', 'password', '', { type: 'password' })}
 <p class="right"><a href="/forgot-password">Forgot password?</a></p>
 <button class="btn full">Sign in</button>
@@ -97,9 +97,12 @@ ${field('Password', 'password', '', { type: 'password' })}
 const SignInController = {
   findAccount(username) {
     if (username.includes('@')) return Account.findByEmail(username);
-    const phone = normPhone(username); // sign in with phone number: look up Customer or Staff
-    const row = db.prepare('SELECT accountId FROM Customer WHERE phone = ? UNION SELECT accountId FROM Staff WHERE phone = ?').get(phone, phone);
-    return row ? Account.findById(row.accountId) : undefined;
+    const phone = normPhone(username);
+    if (!PHONE_RE.test(phone)) return Account.findByUsername(username);
+    const matches = db.prepare(
+      'SELECT accountId FROM Customer WHERE phone = ? UNION SELECT accountId FROM Staff WHERE phone = ?'
+    ).all(phone, phone);
+    return matches.length === 1 ? Account.findById(matches[0].accountId) : undefined;
   },
 
   displayName(account) {
@@ -159,10 +162,12 @@ const ResetPasswordController = {
     const account = Account.findByEmail(email);
     if (!account || account.status !== 'ACTIVE')
       return res.html(ResetPasswordUI.displayEmailForm(req, email, 'This email is not registered or the account is locked.'), 404);
+    if (!DEMO_SHOW_OTP) {
+      return res.html(ResetPasswordUI.displayEmailForm(req, email, 'Password reset email delivery is unavailable.'), 503);
+    }
     const otp = ResetPasswordController.generateOtp();
     const expiresAt = new Date(Date.now() + OTP_MINUTES * 60000).toISOString();
     Account.setResetOtp(account.accountId, otp, expiresAt);          // only the hash is stored (BR07)
-    otpAttempts.delete(account.accountId);                           // a new OTP starts with a fresh attempt count
     EmailService.sendOtp(email, otp);
     req.flash('success', `An OTP has been sent to ${email}.` + (DEMO_SHOW_OTP ? ` (Demo: your OTP is ${otp})` : ''));
     return res.redirect('/reset-password?email=' + encodeURIComponent(email));
@@ -172,27 +177,32 @@ const ResetPasswordController = {
     const email = clean(req.body.email).toLowerCase();
     const { otp = '', newPassword = '', confirmPassword = '' } = req.body;
     const account = Account.findByEmail(email);
-    if (!account) return res.redirect('/forgot-password');
+    if (!account || account.status !== 'ACTIVE') return res.redirect('/forgot-password');
     const errors = {};
     if (!Account.hasActiveOtp(account)) errors.otp = 'The OTP has expired or was already used. Please click "Resend OTP".';
     else if (!Account.isOtpValid(account, otp)) {
-      const wrong = (otpAttempts.get(account.accountId) || 0) + 1;
-      if (wrong >= MAX_OTP_ATTEMPTS) {
-        Account.clearResetOtp(account.accountId);
-        otpAttempts.delete(account.accountId);
+      const attempt = Account.recordWrongOtp(account, MAX_OTP_ATTEMPTS);
+      if (!attempt) errors.otp = 'The OTP has expired or was already used. Please click "Resend OTP".';
+      else if (attempt.passwordResetAttempts >= MAX_OTP_ATTEMPTS) {
         errors.otp = 'Too many incorrect codes. The OTP has been cancelled, please click "Resend OTP".';
       } else {
-        otpAttempts.set(account.accountId, wrong);
-        errors.otp = `The OTP is incorrect. ${MAX_OTP_ATTEMPTS - wrong} attempt(s) left.`;
+        errors.otp = `The OTP is incorrect. ${MAX_OTP_ATTEMPTS - attempt.passwordResetAttempts} attempt(s) left.`;
       }
     }
     checkNewPassword(newPassword, confirmPassword, errors, 'newPassword', 'confirmPassword');
     if (Object.keys(errors).length) return res.html(ResetPasswordUI.displayOtpForm(req, email, errors), 400);
-    db.transaction(() => {
-      Account.updatePassword(account.accountId, hashPassword(newPassword));
-      Account.clearResetOtp(account.accountId);                       // one-time use
+    const passwordHash = hashPassword(newPassword);
+    const updated = db.transaction(() => {
+      const active = Account.findById(account.accountId);
+      if (!active || active.status !== 'ACTIVE' || active.passwordResetOtpHash !== account.passwordResetOtpHash ||
+          !Account.hasActiveOtp(active)) return false;
+      Account.updatePassword(active.accountId, passwordHash);
+      Account.clearResetOtp(active.accountId);                       // one-time use
+      return true;
     });
-    otpAttempts.delete(account.accountId);
+    if (!updated) return res.html(ResetPasswordUI.displayOtpForm(req, email, {
+      otp: 'The OTP has expired or was already used. Please click "Resend OTP".',
+    }), 400);
     req.flash('success', 'Password changed. Please sign in with your new password.');
     return res.redirect('/sign-in');
   },
@@ -230,7 +240,7 @@ const ProfileController = {
     const errors = {};
     if (!v.fullName) errors.fullName = 'Please enter your full name.';
     if (!PHONE_RE.test(v.phone)) errors.phone = 'Phone number must have 10 digits and start with 0.';
-    else if (Customer.existsByPhone(v.phone, c.customerId)) errors.phone = 'This phone number is used by another customer.';
+    else if (Customer.existsByPhone(v.phone, c.customerId) || Staff.hasPhone(v.phone)) errors.phone = 'This phone number is already in use.';
     if (Object.keys(errors).length) return res.html(ProfileUI.displayProfile(req, c, v, errors), 400);
     Customer.update(c.customerId, v.fullName, v.phone);
     req.session.user.name = v.fullName;

@@ -61,7 +61,7 @@ module.exports = function seed(db) {
   const addBooking = ({
     customerId = null, staffId = null, promo = null, channel = 'ONLINE', status, date,
     courtName, hours, items = null, method = 'VNPAY', guest = null, review = null,
-    refund = 0, paymentStatus = null, holdExpiresAt = null,
+    refund = 0, paymentStatus = null, holdExpiresAt = null, created = null,
   }) => {
     const lineSpecs = items || hours.map((h) => ({ courtName, hour: h }));
     const details = lineSpecs.map((it) => {
@@ -72,7 +72,7 @@ module.exports = function seed(db) {
     const total = details.reduce((s, d) => s + d.price, 0);
     const promoRow = promo ? db.prepare('SELECT * FROM Promotion WHERE promotionId = ?').get(promo) : null;
     const discount = promoRow ? Math.min(Math.round(total * promoRow.discountPercent / 100), promoRow.maxDiscount) : 0;
-    const createdAt = channel === 'ONLINE' ? `${addDays(date, -1)} 10:15:00` : `${date} ${pad(lineSpecs[0].hour)}:00:00`;
+    const createdAt = created ?? (channel === 'ONLINE' ? `${addDays(date, -1)} 10:15:00` : `${date} ${pad(lineSpecs[0].hour)}:00:00`);
 
     const bookingId = Number(db.prepare(`INSERT INTO Booking
       (customerId, staffId, playDate, promotionId, channel, totalAmount, discountAmount, status, createdAt, holdExpiresAt, guestName, guestPhone)
@@ -88,7 +88,7 @@ module.exports = function seed(db) {
     const refunded = Math.min(refund, amount);
     const pStatus = paymentStatus || (refunded === 0 ? 'SUCCESS' : refunded >= amount ? 'REFUNDED' : 'PARTIALLY_REFUNDED');
     const paidAt = (pStatus === 'PENDING' || pStatus === 'FAILED') ? null : createdAt;
-    const txCode = (channel === 'WALK_IN' && method === 'CASH') ? null : 'TX' + (100000 + bookingId);
+    const txCode = channel === 'WALK_IN' || !paidAt ? null : 'TX' + (100000 + bookingId);
 
     db.prepare(`INSERT INTO Payment (bookingId, method, amount, refundAmount, status, transactionCode, paidAt)
                 VALUES (?, ?, ?, ?, ?, ?, ?)`).run(
@@ -126,9 +126,10 @@ module.exports = function seed(db) {
   });
   addBooking({ customerId: 3, status: 'EXPIRED', date: addDays(T, -4), courtName: 'Court A2', hours: [11], paymentStatus: 'FAILED' });
   addBooking({ customerId: 3, status: 'NO_SHOW', date: addDays(T, -3), courtName: 'Court A1', hours: [11], method: 'MOMO' });
+  const holdStart = new Date();
   addBooking({
     customerId: 3, status: 'PENDING_PAYMENT', date: addDays(T, 3), courtName: 'Court A1', hours: [11],
-    paymentStatus: 'PENDING', holdExpiresAt: nowSql(new Date(Date.now() + 10 * 60000)),
+    paymentStatus: 'PENDING', created: nowSql(holdStart), holdExpiresAt: nowSql(new Date(holdStart.getTime() + 10 * 60000)),
   });
 
   // Walk-in bookings and historical bookings for UC18 revenue & occupancy reports

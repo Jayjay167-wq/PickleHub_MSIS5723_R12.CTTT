@@ -11,6 +11,8 @@ const Account = {
 
   findByEmail: (email) => db.prepare('SELECT * FROM Account WHERE email = ?').get(norm(email)),
 
+  findByUsername: (username) => db.prepare('SELECT * FROM Account WHERE lower(username) = lower(?)').get(username),
+
   // UC01 / UC17: the email must not be used by any account, whatever its role
   existsByEmail: (email, excludeAccountId = null) =>
     !!db.prepare('SELECT 1 FROM Account WHERE email = ? AND accountId IS NOT ?').get(norm(email), excludeAccountId),
@@ -38,7 +40,7 @@ const Account = {
 
   // ---- UC03 Reset password (BR07): the OTP is stored hashed, expires after 5 minutes and is used once
   setResetOtp: (accountId, otpCode, expiresAt) =>
-    db.prepare('UPDATE Account SET passwordResetOtpHash = ?, passwordResetExpiresAt = ? WHERE accountId = ?')
+    db.prepare('UPDATE Account SET passwordResetOtpHash = ?, passwordResetExpiresAt = ?, passwordResetAttempts = 0 WHERE accountId = ?')
       .run(auth.hashPassword(String(otpCode)), expiresAt, accountId),
 
   hasActiveOtp: (account) => !!account.passwordResetOtpHash && new Date(account.passwordResetExpiresAt) > new Date(),
@@ -46,8 +48,17 @@ const Account = {
   isOtpValid: (account, otpCode) =>
     Account.hasActiveOtp(account) && auth.verifyPassword(String(otpCode).trim(), account.passwordResetOtpHash),
 
+  recordWrongOtp: (account, limit) => db.prepare(
+    `UPDATE Account SET
+       passwordResetAttempts = passwordResetAttempts + 1,
+       passwordResetOtpHash = CASE WHEN passwordResetAttempts + 1 >= ? THEN NULL ELSE passwordResetOtpHash END,
+       passwordResetExpiresAt = CASE WHEN passwordResetAttempts + 1 >= ? THEN NULL ELSE passwordResetExpiresAt END
+     WHERE accountId = ? AND status = 'ACTIVE' AND passwordResetOtpHash = ? AND passwordResetExpiresAt > ?
+     RETURNING passwordResetAttempts`
+  ).get(limit, limit, account.accountId, account.passwordResetOtpHash, new Date().toISOString()),
+
   clearResetOtp: (accountId) =>
-    db.prepare('UPDATE Account SET passwordResetOtpHash = NULL, passwordResetExpiresAt = NULL WHERE accountId = ?').run(accountId),
+    db.prepare('UPDATE Account SET passwordResetOtpHash = NULL, passwordResetExpiresAt = NULL, passwordResetAttempts = 0 WHERE accountId = ?').run(accountId),
 };
 
 module.exports = Account;

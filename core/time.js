@@ -4,7 +4,7 @@ const pad = (n) => String(n).padStart(2, '0');
 const dateStr = (d) => `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
 const today = () => dateStr(new Date());
 const addDays = (date, n) => { const d = new Date(`${date}T00:00:00`); d.setDate(d.getDate() + n); return dateStr(d); };
-const isDate = (s) => /^\d{4}-\d{2}-\d{2}$/.test(String(s)) && !Number.isNaN(new Date(`${s}T00:00:00`).getTime());
+const isDate = (s) => typeof s === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(s) && addDays(s, 0) === s;
 
 // 'WEEKEND' for Saturday/Sunday, else 'WEEKDAY' (used to pick the PriceRule)
 const dayType = (date) => ([0, 6].includes(new Date(`${date}T00:00:00`).getDay()) ? 'WEEKEND' : 'WEEKDAY');

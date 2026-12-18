@@ -22,6 +22,7 @@ const int = (v) => (String(v ?? '').trim() === '' ? NaN : Number(String(v).repla
 function dashboard(req, res) {
   const one = (sql, ...p) => db.prepare(sql).get(...p).n;
   const monthStart = today().slice(0, 8) + '01';
+  const nextMonth = addDays(monthStart, 32).slice(0, 8) + '01';
   const recent = db.prepare(
     `SELECT b.*, c.fullName FROM Booking b LEFT JOIN Customer c ON c.customerId = b.customerId
      ORDER BY b.bookingId DESC LIMIT 8`
@@ -29,8 +30,8 @@ function dashboard(req, res) {
   res.html(layout(req, 'Dashboard', `<h1>Owner dashboard</h1><p class="sub">${weekday(today())} ${fmtDate(today())}</p>
 <div class="grid">
 <div class="card stat"><b>${vnd(one(
-  "SELECT COALESCE(SUM(p.amount - p.refundAmount),0) n FROM Payment p JOIN Booking b ON b.bookingId = p.bookingId WHERE p.status IN ('SUCCESS','PARTIALLY_REFUNDED') AND b.playDate >= ?",
-  monthStart
+  "SELECT COALESCE(SUM(p.amount - p.refundAmount),0) n FROM Payment p JOIN Booking b ON b.bookingId = p.bookingId WHERE p.status IN ('SUCCESS','PARTIALLY_REFUNDED') AND b.playDate >= ? AND b.playDate < ?",
+  monthStart, nextMonth
 ))}</b><span>Net revenue this month</span></div>
 <div class="card stat"><b>${one("SELECT COUNT(*) n FROM Booking WHERE playDate = ? AND status IN ('CONFIRMED','CHECKED_IN','COMPLETED')", today())}</b><span>Bookings today</span></div>
 <div class="card stat"><b>${one("SELECT COUNT(*) n FROM Court WHERE status = 'AVAILABLE'")} / ${one('SELECT COUNT(*) n FROM Court')}</b><span>Courts open</span></div>
@@ -66,7 +67,7 @@ ${courts.length ? `<table class="data"><tr><th>Court</th><th>Type</th><th>Status
 ${courts.map((c) => `<tr><td><b>${esc(c.name)}</b><div class="muted">${esc(c.description)}</div></td><td>${c.courtType}</td><td>${badge(c.status)}</td>
 <td>${c.reviewCount ? `${c.avgRating} ★ (${c.reviewCount})` : '–'}</td>
 <td class="actions"><a class="btn sm gray" href="/admin/courts/${c.courtId}/edit">Edit</a>
-<form method="post" action="/admin/courts/${c.courtId}/delete" onsubmit="return confirm('Set ${esc(c.name)} to INACTIVE?')"><button class="btn sm danger">Delete</button></form></td></tr>`).join('')}</table>`
+<form method="post" action="/admin/courts/${c.courtId}/delete" onsubmit="return confirm('Set this court to INACTIVE?')"><button class="btn sm danger">Delete</button></form></td></tr>`).join('')}</table>`
     : '<div class="card">No courts found</div>'}</div>
 ${CourtUI.form('/admin/courts', v, errors)}</div>`);
   },
@@ -415,7 +416,7 @@ ${rows.map((p) => `<tr><td><b>${esc(p.code)}</b></td><td class="num">${p.discoun
 <td>${badge(promoState(p) === 'USED UP' ? 'FAILED' : promoState(p)).replace('FAILED', 'USED UP')}</td>
 <td class="actions"><a class="btn sm gray" href="/admin/promotions/${p.promotionId}/edit">Edit</a>
 <form method="post" action="/admin/promotions/${p.promotionId}/toggle"><button class="btn sm ${p.status === 'ACTIVE' ? 'gray' : ''}">${p.status === 'ACTIVE' ? 'Deactivate' : 'Activate'}</button></form>
-<form method="post" action="/admin/promotions/${p.promotionId}/delete" onsubmit="return confirm('Delete promotion ${esc(p.code)}?')"><button class="btn sm danger">Delete</button></form></td></tr>`).join('')}</table>`
+<form method="post" action="/admin/promotions/${p.promotionId}/delete" onsubmit="return confirm('Delete this promotion?')"><button class="btn sm danger">Delete</button></form></td></tr>`).join('')}</table>`
     : '<div class="card">No promotions found</div>'}</div>
 ${PromotionController.form('/admin/promotions', v, e)}</div>`), status);
   },
@@ -501,7 +502,7 @@ ${isNew ? field('Initial password *', 'password', '', { type: 'password', errors
 ${rows.length ? `<table class="data"><tr><th>Name</th><th>Username</th><th>Email</th><th>Shift</th><th>Status</th><th></th></tr>
 ${rows.map((s) => `<tr><td><b>${esc(s.fullName)}</b>${s.phone ? `<div class="muted">${esc(s.phone)}</div>` : ''}</td><td>${esc(s.username)}</td><td>${esc(s.email)}</td><td>${esc(s.shift || '')}</td><td>${badge(s.status)}</td>
 <td class="actions"><a class="btn sm gray" href="/admin/staff/${s.staffId}/edit">Edit</a>
-<form method="post" action="/admin/staff/${s.staffId}/delete" onsubmit="return confirm('Lock account ${esc(s.username)}?')"><button class="btn sm danger">Lock</button></form>
+<form method="post" action="/admin/staff/${s.staffId}/delete" onsubmit="return confirm('Lock this staff account?')"><button class="btn sm danger">Lock</button></form>
 <form method="post" action="/admin/staff/${s.staffId}/toggle"><button class="btn sm gray">${s.status === 'ACTIVE' ? 'Toggle lock' : 'Unlock'}</button></form></td></tr>`).join('')}</table>`
     : '<div class="card">No staff found</div>'}
 <p class="muted">Staff accounts are locked instead of deleted, so their booking history is kept.</p></div>
@@ -513,7 +514,10 @@ ${StaffController.form('/admin/staff', v, e)}</div>`), status);
     const e = {};
     if (!v.fullName) e.fullName = 'Please enter the full name.';
     if (!username) e.username = 'Please enter a username.';
-    else if (Account.existsByUsername(username)) e.username = 'Username already exists.';
+    else if (v.username && v.username.toLowerCase() !== v.email &&
+             (username.includes('@') || PHONE_RE.test(username.replace(/[\s.-]/g, '')))) {
+      e.username = 'Use a username that is different from an email or phone number.';
+    } else if (Account.existsByUsername(username)) e.username = 'Username already exists.';
     if (!EMAIL_RE.test(v.email)) e.email = 'Please enter a valid email.';
     else if (Account.existsByEmail(v.email)) e.email = 'Email already in use.';
     if (v.phone && !PHONE_RE.test(v.phone)) e.phone = 'Phone number must have 10 digits and start with 0.';
@@ -560,6 +564,7 @@ ${StaffController.form('/admin/staff', v, e)}</div>`), status);
       req.flash('error', 'Account is already locked.');
     } else {
       Staff.setAccountStatus(s.accountId, 'LOCKED');
+      req.revokeSessions(s.accountId);
       req.flash('success', `${s.fullName}'s account has been locked.`);
     }
     return res.redirect('/admin/staff');
@@ -569,6 +574,7 @@ ${StaffController.form('/admin/staff', v, e)}</div>`), status);
     if (!s) { req.flash('error', 'Staff member no longer exists.'); return res.redirect('/admin/staff'); }
     const status = s.status === 'ACTIVE' ? 'LOCKED' : 'ACTIVE';
     Staff.setAccountStatus(s.accountId, status);
+    if (status === 'LOCKED') req.revokeSessions(s.accountId);
     req.flash('success', `${s.fullName}'s account is now ${status.toLowerCase()}.`);
     return res.redirect('/admin/staff');
   },

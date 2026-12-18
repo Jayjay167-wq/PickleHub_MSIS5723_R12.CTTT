@@ -4,6 +4,7 @@
 -- Owner: Khoa (P4_Admin)
 -- ============================================================================
 SET NOCOUNT ON;
+SET XACT_ABORT ON;
 BEGIN TRANSACTION;
 
 DECLARE @Today DATE = CAST(SYSDATETIME() AS DATE);

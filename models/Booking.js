@@ -29,6 +29,16 @@ const Booking = {
     return { date, start: at(date, d.map((x) => x.startTime).sort()[0]), end: at(date, d.map((x) => x.endTime).sort().at(-1)) };
   },
 
+  hoursBeforePlay(bookingId, now = new Date()) {
+    const range = Booking.timeRange(bookingId);
+    return range ? (range.start - now) / 3600000 : -1;
+  },
+
+  canCancel(b, hours) {
+    return b.status === 'PENDING_PAYMENT' ||
+      (b.status === 'CONFIRMED' && (hours ?? Booking.hoursBeforePlay(b.bookingId)) >= cfg.REFUND_HALF_HOURS);
+  },
+
   holdExpiresAt: (b) => (b.holdExpiresAt ? fromSql(b.holdExpiresAt) : null),
 
   // Set of 'courtId:slotId' already held on a date (BR02)

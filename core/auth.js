@@ -9,7 +9,7 @@ function hashPassword(password) {
 
 function verifyPassword(password, stored) {
   const [salt, hash] = String(stored).split(':');
-  if (!salt || !hash) return false;
+  if (!salt || !/^[0-9a-f]{64}$/i.test(hash || '')) return false;
   const test = crypto.scryptSync(password, salt, 32);
   return crypto.timingSafeEqual(test, Buffer.from(hash, 'hex'));
 }

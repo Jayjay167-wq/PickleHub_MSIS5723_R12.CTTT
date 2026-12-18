@@ -12,7 +12,7 @@ const Payment = {
   forBooking: (bookingId) => db.prepare('SELECT * FROM Payment WHERE bookingId = ? ORDER BY paymentId').all(bookingId),
 
   // the payment that collected the money for a booking (one per booking)
-  collectedFor: (bookingId) => db.prepare(`SELECT * FROM Payment WHERE bookingId = ? AND status IN ${COLLECTED} ORDER BY paymentId DESC`).get(bookingId),
+  collectedFor: (bookingId) => db.prepare(`SELECT * FROM Payment WHERE bookingId = ? AND status IN ${COLLECTED} AND refundAmount < amount ORDER BY paymentId DESC`).get(bookingId),
 
   // money kept by PickleHub for a booking = amount − refundAmount
   paidAmount: (bookingId) => db.prepare(
@@ -25,6 +25,9 @@ const Payment = {
     "UPDATE Payment SET status = 'SUCCESS', transactionCode = ?, paidAt = ? WHERE paymentId = ?").run(transactionCode, nowSql(), id),
 
   markFailed: (id) => db.prepare("UPDATE Payment SET status = 'FAILED' WHERE paymentId = ?").run(id),
+
+  hasCallback: (code) => !!db.prepare('SELECT 1 FROM PaymentCallback WHERE transactionCode = ?').get(code),
+  recordCallback: (code, id) => db.prepare('INSERT INTO PaymentCallback (transactionCode, paymentId) VALUES (?, ?)').run(code, id),
 
   // add to refundAmount; status becomes REFUNDED when everything is returned, else PARTIALLY_REFUNDED
   refund(paymentId, amount) {

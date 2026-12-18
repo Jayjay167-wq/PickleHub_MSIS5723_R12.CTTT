@@ -8,6 +8,7 @@ GO
 
 -- Clean drop in reverse FK order for re-runnable setup
 IF OBJECT_ID('dbo.Review', 'U') IS NOT NULL DROP TABLE dbo.Review;
+IF OBJECT_ID('dbo.PaymentCallback', 'U') IS NOT NULL DROP TABLE dbo.PaymentCallback;
 IF OBJECT_ID('dbo.Payment', 'U') IS NOT NULL DROP TABLE dbo.Payment;
 IF OBJECT_ID('dbo.BookingDetail', 'U') IS NOT NULL DROP TABLE dbo.BookingDetail;
 IF OBJECT_ID('dbo.Booking', 'U') IS NOT NULL DROP TABLE dbo.Booking;
@@ -29,6 +30,7 @@ CREATE TABLE dbo.Account (
   status                  VARCHAR(10)       NOT NULL CONSTRAINT DF_Account_Status DEFAULT 'ACTIVE' CHECK (status IN ('ACTIVE','LOCKED')),
   passwordResetOtpHash    NVARCHAR(255)     NULL,
   passwordResetExpiresAt  DATETIME2(0)      NULL,
+  passwordResetAttempts   INT               NOT NULL DEFAULT 0,
   createdAt               DATETIME2(0)      NOT NULL CONSTRAINT DF_Account_CreatedAt DEFAULT SYSDATETIME(),
   email                   NVARCHAR(100)     NOT NULL UNIQUE
 );
@@ -140,6 +142,12 @@ CREATE TABLE dbo.Payment (
   transactionCode  VARCHAR(100)      NULL,
   paidAt           DATETIME2(0)      NULL,
   CONSTRAINT CK_Payment_Refund CHECK (refundAmount BETWEEN 0 AND amount)
+);
+
+-- Runtime ledger for idempotent gateway callbacks (BR10)
+CREATE TABLE dbo.PaymentCallback (
+  transactionCode VARCHAR(100) NOT NULL PRIMARY KEY,
+  paymentId INT NOT NULL REFERENCES dbo.Payment(paymentId)
 );
 
 -- Table 3.22 - Review

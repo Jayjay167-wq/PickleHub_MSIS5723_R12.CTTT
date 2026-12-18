@@ -144,6 +144,16 @@ test('UC07 BR06 promotion usageLimit reached is refused', async () => {
   assert.match(r2.html, /fully used/);
 });
 
+test('UC07 uses today to validate a promotion for a later play date', async () => {
+  const b = await as(CUSTOMER);
+  const date = addDays(19);
+  db.prepare(`INSERT INTO Promotion (code, discountPercent, maxDiscount, startDate, endDate, usageLimit)
+              VALUES ('TODAYONLY', 10, 50000, ?, ?, 1)`).run(addDays(0), addDays(0));
+  const result = await b.post('/book/confirm', { date, slot: slotKey('Court A1', '11:00'), promoCode: 'TODAYONLY' });
+  assert.match(result.html, /Pay for booking/);
+  assert.ok(lastBooking().discountAmount > 0);
+});
+
 // ---------------- UC08: Retry switching methods, idempotent callback, duplicate payment on confirmed booking
 test('UC08 switching payment method marks old PENDING FAILED; duplicate callback on CONFIRMED refunds duplicate', async () => {
   const b = await as(CUSTOMER);
@@ -173,6 +183,37 @@ test('UC08 switching payment method marks old PENDING FAILED; duplicate callback
   const pAfter = one('SELECT * FROM Payment WHERE paymentId = ?', pInitial.paymentId);
   assert.equal(pAfter.status, 'REFUNDED');
   assert.equal(pAfter.refundAmount, pAfter.amount);
+});
+
+test('UC09 refunds the original payment even after a newer payment was fully refunded', async () => {
+  const b = await as(CUSTOMER);
+  await b.post('/book/confirm', { date: addDays(17), slot: slotKey('Court A1', '11:00'), method: 'VNPAY' });
+  const bk = lastBooking();
+  await b.post(`/pay/${bk.bookingId}`, { method: 'VNPAY' });
+  const paid = one("SELECT * FROM Payment WHERE bookingId = ? AND status = 'PENDING'", bk.bookingId);
+  await b.post(`/gateway/${paid.paymentId}`, { result: 'success', transactionCode: 'REFUND-ORIGINAL' });
+  db.prepare(`INSERT INTO Payment (bookingId, method, amount, refundAmount, status, transactionCode)
+              VALUES (?, 'MOMO', ?, ?, 'REFUNDED', 'REFUND-DUPLICATE')`).run(bk.bookingId, paid.amount, paid.amount);
+
+  await b.post(`/bookings/${bk.bookingId}/cancel`, {});
+  const original = one('SELECT status, refundAmount FROM Payment WHERE paymentId = ?', paid.paymentId);
+  assert.equal(original.status, 'REFUNDED');
+  assert.equal(original.refundAmount, paid.amount);
+});
+
+test('UC08 rejects an invalid gateway outcome and acknowledges a repeated failure', async () => {
+  const b = await as(CUSTOMER);
+  await b.post('/book/confirm', { date: addDays(18), slot: slotKey('Court A1', '11:00') });
+  const bk = lastBooking();
+  await b.post(`/pay/${bk.bookingId}`, { method: 'MOMO' });
+  const p = one("SELECT paymentId FROM Payment WHERE bookingId = ? AND status = 'PENDING'", bk.bookingId);
+  const url = `/gateway/${p.paymentId}`;
+  assert.equal((await b.post(url, { result: 'unknown', transactionCode: 'CALLBACK-FAIL' })).status, 400);
+  assert.equal(one('SELECT status FROM Payment WHERE paymentId = ?', p.paymentId).status, 'PENDING');
+  await b.post(url, { result: 'fail', transactionCode: 'CALLBACK-FAIL' });
+  const repeat = await b.post(url, { result: 'fail', transactionCode: 'CALLBACK-FAIL' });
+  assert.match(repeat.html, /already processed/);
+  assert.equal(one('SELECT status FROM Payment WHERE paymentId = ?', p.paymentId).status, 'FAILED');
 });
 
 // ---------------- UC09: Unpaid cancel, role boundaries, and staff vs customer permissions
@@ -324,6 +365,9 @@ test('UC13 walk-in booking validates fields, rejects BR02 conflict, supports pro
   assert.equal(p.method, 'CASH');
   assert.equal(p.status, 'SUCCESS');
   assert.equal(p.amount, bk.totalAmount - bk.discountAmount);
+  assert.match(r.html, /Counter receipt/);
+  assert.match(r.html, /Doan Gia Huy/);
+  assert.equal(p.transactionCode, null);
 
   // BR02 conflict: another walk-in or online booking for the same slot is rejected
   const conflict = await s.post('/front-desk/walk-in', { date, slot: key, guestName: 'Another', guestPhone: '0987654322' });

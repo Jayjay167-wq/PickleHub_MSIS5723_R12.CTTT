@@ -34,6 +34,8 @@ const Staff = {
     ).get(phone, excludeStaffId, phone);
   },
 
+  hasPhone: (phone) => !!db.prepare('SELECT 1 FROM Staff WHERE phone = ?').get(phone),
+
   create: (accountId, fullName, phone, shift) => db.prepare(
     'INSERT INTO Staff (accountId, fullName, phone, shift) VALUES (?, ?, ?, ?)'
   ).run(accountId, fullName, phone || null, shift),
@@ -42,7 +44,12 @@ const Staff = {
     'UPDATE Staff SET fullName = ?, phone = ?, shift = ? WHERE staffId = ?'
   ).run(fullName, phone || null, shift, staffId),
 
-  setAccountStatus: (accountId, status) => db.prepare('UPDATE Account SET status = ? WHERE accountId = ?').run(status, accountId),
+  setAccountStatus(accountId, status) {
+    if (status === 'LOCKED') return db.prepare(
+      "UPDATE Account SET status = 'LOCKED', passwordResetOtpHash = NULL, passwordResetExpiresAt = NULL, passwordResetAttempts = 0 WHERE accountId = ?"
+    ).run(accountId);
+    return db.prepare('UPDATE Account SET status = ? WHERE accountId = ?').run(status, accountId);
+  },
 };
 
 module.exports = Staff;

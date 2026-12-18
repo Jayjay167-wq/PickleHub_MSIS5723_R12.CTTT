@@ -11,6 +11,7 @@ CREATE TABLE Account (
   status                  TEXT    NOT NULL DEFAULT 'ACTIVE' CHECK (status IN ('ACTIVE','LOCKED')),
   createdAt               TEXT    NOT NULL DEFAULT (datetime('now','localtime')),
   passwordResetOtpHash    TEXT,                                 -- UC03: hashed one-time OTP (BR07)
+  passwordResetAttempts   INTEGER NOT NULL DEFAULT 0,
   passwordResetExpiresAt  TEXT,                                 -- UC03: OTP expiry, 5 minutes (BR07)
   email                   TEXT    NOT NULL UNIQUE               -- unique across every role (UC01, UC03, UC17)
 );
@@ -109,6 +110,11 @@ CREATE TABLE Payment (
   transactionCode  TEXT,
   paidAt           TEXT,
   CHECK (refundAmount BETWEEN 0 AND amount)
+);
+
+CREATE TABLE IF NOT EXISTS PaymentCallback (
+  transactionCode TEXT PRIMARY KEY NOT NULL,
+  paymentId INTEGER NOT NULL REFERENCES Payment(paymentId)
 );
 
 CREATE TABLE Review (

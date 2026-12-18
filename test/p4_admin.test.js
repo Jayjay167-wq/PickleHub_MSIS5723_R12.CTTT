@@ -230,11 +230,35 @@ test('UC17 search, optional phone, update email + profile atomically, and D4a al
   assert.equal(one('SELECT email FROM Account WHERE accountId = ?', acc.accountId).email, 'huy.new@picklehub.vn');
   assert.equal(one('SELECT shift FROM Staff WHERE staffId = ?', st.staffId).shift, 'Full day');
 
+  const employee = new Browser();
+  const signedIn = await employee.signIn('huy_staff', 'Password@123');
+  assert.equal(new URL(signedIn.url).pathname, '/front-desk');
+
   // Lock -> LOCKED, and locking again triggers D4a "Account is already locked"
   r = await o.post(`/admin/staff/${st.staffId}/delete`, {});
   assert.match(r.html, /has been locked/);
   r = await o.post(`/admin/staff/${st.staffId}/delete`, {});
   assert.match(r.html, /Account is already locked/);
+  await o.post(`/admin/staff/${st.staffId}/toggle`, {});
+  assert.equal(new URL((await employee.get('/front-desk')).url).pathname, '/sign-in');
+});
+
+test('Owner dashboard excludes paid bookings whose play date is next month', async () => {
+  const owner = await asOwner();
+  const before = await owner.get('/admin');
+  const metric = (html) => html.match(/<b>([^<]+)<\/b><span>Net revenue this month<\/span>/)?.[1];
+  assert.ok(metric(before.html));
+  const nextMonth = addDays(32).slice(0, 8) + '01';
+  const bookingId = Number(db.prepare(`INSERT INTO Booking (customerId, playDate, channel, totalAmount, status)
+    VALUES (1, ?, 'ONLINE', 650000, 'CONFIRMED')`).run(nextMonth).lastInsertRowid);
+  db.prepare(`INSERT INTO Payment (bookingId, method, amount, status)
+              VALUES (?, 'MOMO', 650000, 'SUCCESS')`).run(bookingId);
+  try {
+    assert.equal(metric((await owner.get('/admin')).html), metric(before.html));
+  } finally {
+    db.prepare('DELETE FROM Payment WHERE bookingId = ?').run(bookingId);
+    db.prepare('DELETE FROM Booking WHERE bookingId = ?').run(bookingId);
+  }
 });
 
 // ---------------- UC18: C2/C3/C4/C5 exact math (Table 3.3 worked example + multi-court split remainder + 4b + 8a)
@@ -245,6 +269,9 @@ test('UC18 invalid date range (4b), empty range (8a), C4 split remainder, and C5
   let r = await o.get(`/admin/reports?from=${addDays(5)}&to=${addDays(1)}`);
   assert.equal(r.status, 400);
   assert.match(r.html, /Invalid date range/);
+
+  r = await o.get('/admin/reports?from=2027-02-30&to=2027-03-10');
+  assert.equal(r.status, 400);
 
   // 8a: empty range far in the past
   r = await o.get('/admin/reports?from=2020-01-01&to=2020-01-07');

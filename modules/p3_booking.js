@@ -18,7 +18,7 @@ const fresh = (req, res, next) => { Booking.refreshStatuses(); return next(); };
 const customerOf = (req) => Customer.findByAccountId(req.user.accountId);
 const asArray = (v) => (v == null ? [] : [].concat(v));
 const PHONE_RE = /^0\d{9}$/;
-const isPlayDate = (date) => typeof date === 'string' && isDate(date) && date >= today() && addDays(date, 0) === date;
+const isPlayDate = (date) => isDate(date) && date >= today();
 const notFound = (req, res) => res.html(layout(req, 'Not found', '<h1>Booking not found</h1><p><a href="/">Back to home</a></p>'), 404);
 
 // Turn 'courtId:slotId' keys into priced lines, checking BR02 / BR08, missing PriceRule, and past slots.
@@ -86,7 +86,7 @@ const BookingController = {
     if (!r.keys.length) return BookingController.backToGrid(req, res, r.date, 'Please select at least one free slot.');
     const { lines, errors } = buildLines(r.date, r.keys);
     if (errors.length) return BookingController.backToGrid(req, res, r.date, errors.join(' '));
-    const promo = r.code ? { code: r.code, ...Promotion.findValidByCode(r.code, r.date) } : {};       // BR06
+    const promo = r.code ? { code: r.code, ...Promotion.findValidByCode(r.code) } : {};       // BR06
     return res.html(BookingUI.displaySummary(req, r.date, lines, promo, r.method));
   },
   // step: create the booking (PENDING_PAYMENT) and go to payment – include UC08
@@ -102,7 +102,7 @@ const BookingController = {
         const { lines, errors } = buildLines(r.date, r.keys);                                       // re-check BR02 inside the transaction
         if (errors.length) throw new Error(errors.join(' '));
         let promotion = null;
-        if (r.code) { const p = Promotion.findValidByCode(r.code, r.date); if (p.error) throw new Error(p.error); promotion = p.promotion; }
+        if (r.code) { const p = Promotion.findValidByCode(r.code); if (p.error) throw new Error(p.error); promotion = p.promotion; }
         const total = lines.reduce((s, l) => s + l.price, 0);
         const discount = promotion ? Promotion.discountFor(promotion, total) : 0;
         const id = Booking.create({ customerId: c.customerId, promotionId: promotion?.promotionId, channel: 'ONLINE',
@@ -193,10 +193,14 @@ const PaymentController = {
   applyCallback(paymentId, result, transactionCode) {
     const p = Payment.findById(paymentId);
     const b = Booking.findById(p.bookingId);
-    if (transactionCode && Payment.findByTransactionCode(transactionCode)) return 'DUPLICATE';
-    if (result !== 'success') { if (p.status === 'PENDING') Payment.markFailed(p.paymentId); return 'FAILED'; }
+    if (Payment.hasCallback(transactionCode) || Payment.findByTransactionCode(transactionCode)) return 'DUPLICATE';
     if (!['PENDING', 'FAILED'].includes(p.status)) return 'DUPLICATE';
-    Payment.markSuccess(p.paymentId, transactionCode || 'TX' + Date.now());
+    Payment.recordCallback(transactionCode, p.paymentId);
+    if (result === 'fail') {
+      if (p.status === 'PENDING') Payment.markFailed(p.paymentId);
+      return 'FAILED';
+    }
+    Payment.markSuccess(p.paymentId, transactionCode);
     if (b.status === 'PENDING_PAYMENT') {
       Booking.setStatus(b.bookingId, 'CONFIRMED');
       db.prepare("UPDATE Payment SET status = 'FAILED' WHERE bookingId = ? AND status = 'PENDING'").run(b.bookingId);
@@ -207,13 +211,19 @@ const PaymentController = {
   },
   // the gateway's answer (callback)
   gatewayResult(req, res) {
+    const { result, transactionCode } = req.body;
+    if (!['success', 'fail'].includes(result) || typeof transactionCode !== 'string' ||
+        !/^[A-Za-z0-9_-]{1,100}$/.test(transactionCode)) {
+      return res.html(layout(req, 'Payment', '<h1>Invalid payment result</h1>'), 400);
+    }
+
     const c = customerOf(req);
     const out = db.transaction(() => {
       Booking.refreshStatuses();
       const p = Payment.findById(req.params.pid);
       const b = p && Booking.findById(p.bookingId);
       if (!p || !b || b.customerId !== c.customerId) return null;
-      const outcome = PaymentController.applyCallback(p.paymentId, req.body.result, String(req.body.transactionCode || '').trim());
+      const outcome = PaymentController.applyCallback(p.paymentId, result, transactionCode);
       return { outcome, p, b: Booking.findById(b.bookingId) };
     });
     if (!out) return notFound(req, res);
@@ -241,11 +251,10 @@ const CancelController = {
   back: (req, b) => (CancelController.isStaff(req) ? `/front-desk?date=${b.playDate}` : '/my-bookings'),
   // refund rule: >= 24h → 100%, 6–24h → 50%, < 6h → not allowed
   policy(b) {
-    const r = Booking.timeRange(b.bookingId);
-    const hours = r ? (r.start - new Date()) / 3600000 : -1;
+    const hours = Booking.hoursBeforePlay(b.bookingId);
     const paid = Payment.paidAmount(b.bookingId);
     if (b.status === 'PENDING_PAYMENT') return { allowed: true, percent: 0, refund: 0, hours, paid, note: 'Not paid yet – nothing to refund.' };
-    if (hours < cfg.REFUND_HALF_HOURS) return { allowed: false, hours, paid, note: `Bookings cannot be cancelled less than ${cfg.REFUND_HALF_HOURS} hours before play.` };
+    if (!Booking.canCancel(b, hours)) return { allowed: false, hours, paid, note: `Bookings cannot be cancelled less than ${cfg.REFUND_HALF_HOURS} hours before play.` };
     const percent = hours >= cfg.REFUND_FULL_HOURS ? 100 : 50;
     return { allowed: true, percent, refund: Math.round(paid * percent / 100), hours, paid,
       note: `${percent}% refund (${hours >= cfg.REFUND_FULL_HOURS ? 'at least 24 hours' : 'between 6 and 24 hours'} before play).` };
@@ -333,7 +342,7 @@ const FrontDeskController = {
 <form class="toolbar" method="get" action="/front-desk">
 <div><label>Date</label><input type="date" name="date" value="${date}"></div>
 <div style="flex:1"><label>Search</label><input name="q" value="${esc(q)}" placeholder="Booking # / phone / name"></div>
-<button class="btn gray">Search</button><a class="btn" href="/front-desk/walk-in">+ Walk-in booking</a></form>
+<button class="btn gray">Search</button>${req.user.role === 'STAFF' ? '<a class="btn" href="/front-desk/walk-in">+ Walk-in booking</a>' : ''}</form>
 ${cfg.DEMO_MODE ? '<p class="muted">Demo mode: check-in is allowed any time on the play date.</p>' : ''}
 ${!rows.length ? '<div class="card">No bookings found.</div>' : `<table class="data"><tr><th>#</th><th>Customer</th><th>Courts &amp; time</th><th>Channel</th><th>Status</th><th></th></tr>
 ${rows.map((b) => {
@@ -344,6 +353,7 @@ ${rows.map((b) => {
     action = w.ok ? `<form method="post" action="/front-desk/checkin/${b.bookingId}"><button class="btn sm">Check in</button></form>` : `<span class="muted">${esc(w.why)}</span>`;
     if (b.channel === 'WALK_IN') action += ` <a class="btn sm danger" href="/front-desk/bookings/${b.bookingId}/cancel">Cancel</a>`;   // UC09 by Staff
   }
+  if (b.channel === 'WALK_IN') action += ` <a class="btn sm gray" href="/front-desk/walk-in/${b.bookingId}/receipt">Receipt</a>`;
   return `<tr><td>#${b.bookingId}</td><td>${esc(b.customerName || b.guestName || '')}<div class="muted">${esc(b.customerPhone || b.guestPhone || '')}</div></td>
 <td>${details.map((d) => `${esc(d.courtName)} · ${d.startTime}–${d.endTime}`).join('<br>')}</td>
 <td>${b.channel === 'WALK_IN' ? 'Walk-in' : 'Online'}</td><td>${badge(b.status)}</td><td>${action}</td></tr>`;
@@ -432,25 +442,37 @@ boxes.forEach(b=>b.addEventListener('change',upd)); upd();
         if (errors.length) throw new Error(errors.join(' '));
         let promotion = null;
         if (v.promoCode) {
-          const p = Promotion.findValidByCode(v.promoCode, v.date);                               // BR06
+          const p = Promotion.findValidByCode(v.promoCode);                               // BR06
           if (p.error) throw new Error(p.error);
           promotion = p.promotion;
         }
         const total = lines.reduce((s, l) => s + l.price, 0);
         const discount = promotion ? Promotion.discountFor(promotion, total) : 0;
         amount = total - discount;
-        const bookingId = Booking.create({ staffId: staff?.staffId, promotionId: promotion?.promotionId, channel: 'WALK_IN',
+        const bookingId = Booking.create({ staffId: staff.staffId, promotionId: promotion?.promotionId, channel: 'WALK_IN',
           status: 'CONFIRMED', discountAmount: discount, guestName: v.guestName, guestPhone: v.guestPhone }, v.date, lines); // customerId = null
         if (promotion) Promotion.incrementUsage(promotion.promotionId);
         const pid = Payment.create(bookingId, 'CASH', amount, 'PENDING');
-        Payment.markSuccess(pid, `CASH-${bookingId}-${Date.now()}`);
+        Payment.markSuccess(pid, null);
         return bookingId;
       });
     } catch (e) {
       return WalkInController.form(req, res, v, e.message, 400);
     }
     req.flash('success', `Walk-in booking #${id} created. Collect ${vnd(amount)} in cash.`);
-    return res.redirect(`/front-desk?date=${v.date}`);
+    return res.redirect(`/front-desk/walk-in/${id}/receipt`);
+  },
+  receipt(req, res) {
+    const b = Booking.findById(req.params.id);
+    if (!b || b.channel !== 'WALK_IN') return notFound(req, res);
+    const details = Booking.details(b.bookingId);
+    return res.html(layout(req, 'Counter receipt', `<div class="card narrow">
+<h1>Counter receipt</h1><p class="sub">Booking #${b.bookingId} · ${fmtDate(b.playDate)} · ${badge(b.status)}</p>
+<p><b>${esc(b.guestName)}</b></p>
+<ul>${details.map((d) => `<li>${esc(d.courtName)} · ${esc(d.startTime)}–${esc(d.endTime)} · ${vnd(d.price)}</li>`).join('')}</ul>
+<div class="kv"><span>Discount</span><span>-${vnd(b.discountAmount)}</span></div>
+<div class="kv total"><span>Cash collected</span><span>${vnd(Booking.payable(b))}</span></div>
+<p><a href="/front-desk?date=${b.playDate}">Back to front desk</a></p></div>`));
   },
 };
 
@@ -469,8 +491,9 @@ module.exports = function register(app) {
 
   app.get('/front-desk', requireRole('STAFF', 'OWNER'), fresh, FrontDeskController.show);
   app.post('/front-desk/checkin/:id', requireRole('STAFF', 'OWNER'), FrontDeskController.checkIn);
-  app.get('/front-desk/walk-in', requireRole('STAFF', 'OWNER'), fresh, (req, res) => WalkInController.form(req, res));
+  app.get('/front-desk/walk-in', requireRole('STAFF'), fresh, (req, res) => WalkInController.form(req, res));
+  app.get('/front-desk/walk-in/:id/receipt', requireRole('STAFF', 'OWNER'), fresh, WalkInController.receipt);
   app.get('/front-desk/bookings/:id/cancel', requireRole('STAFF', 'OWNER'), fresh, CancelController.preview);
   app.post('/front-desk/bookings/:id/cancel', requireRole('STAFF', 'OWNER'), CancelController.cancel);
-  app.post('/front-desk/walk-in', requireRole('STAFF', 'OWNER'), fresh, WalkInController.create);
+  app.post('/front-desk/walk-in', requireRole('STAFF'), fresh, WalkInController.create);
 };

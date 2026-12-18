@@ -2,7 +2,7 @@
 // like a user in the browser. Run with:  npm test
 const { test, before, after } = require('node:test');
 const assert = require('node:assert/strict');
-const { spawn } = require('node:child_process');
+const { spawn, spawnSync } = require('node:child_process');
 const path = require('node:path');
 const fs = require('node:fs');
 const os = require('node:os');
@@ -80,6 +80,44 @@ after(async () => {
   catch { /* the file is in the temp folder; a leftover copy does not affect the results */ }
 });
 
+test('SQLite startup upgrades legacy Staff and preserves walk-in references', () => {
+  const legacyDir = fs.mkdtempSync(path.join(os.tmpdir(), 'picklehub-legacy-'));
+  const dbPath = path.join(legacyDir, 'legacy.db');
+  const legacy = new DatabaseSync(dbPath);
+  try {
+    const schema = fs.readFileSync(path.join(ROOT, 'db', 'schema.sql'), 'utf8')
+      .replace(/phone +TEXT +UNIQUE,/, 'phone TEXT NOT NULL UNIQUE,')
+      .replace(/shift +TEXT +NOT NULL/, 'shift TEXT')
+      .replace(/^ +passwordResetAttempts.+\n/m, '')
+      .replace(/^CREATE TABLE IF NOT EXISTS PaymentCallback \([\s\S]*?^\);/m, '');
+    legacy.exec(schema);
+    legacy.exec(`
+      INSERT INTO Account (accountId, username, email, passwordHash, role) VALUES (1, 'staff', 'staff@example.com', 'fixture', 'STAFF');
+      INSERT INTO Staff (staffId, accountId, fullName, phone) VALUES (4, 1, 'Existing staff', '0912000001');
+      UPDATE sqlite_sequence SET seq = 8 WHERE name = 'Staff';
+      INSERT INTO Booking (staffId, playDate, channel, status) VALUES (4, '2027-01-10', 'WALK_IN', 'COMPLETED');
+    `);
+    const migrated = spawnSync(process.execPath, ['--disable-warning=ExperimentalWarning', '-e',
+      "const db = require('./core/db'); db.close();"], {
+      cwd: ROOT, env: { ...process.env, PICKLEHUB_DB: dbPath }, encoding: 'utf8',
+    });
+    assert.equal(migrated.status, 0, migrated.stderr);
+    assert.equal(legacy.prepare('SELECT staffId FROM Booking').get().staffId, 4);
+    assert.equal(legacy.prepare('SELECT shift FROM Staff WHERE staffId = 4').get().shift, 'Morning');
+    assert.equal(legacy.prepare('SELECT passwordResetAttempts FROM Account').get().passwordResetAttempts, 0);
+    legacy.exec(`
+      INSERT INTO Account (accountId, username, email, passwordHash, role) VALUES (2, 'new', 'new@example.com', 'fixture', 'STAFF');
+      INSERT INTO Staff (accountId, fullName, phone, shift) VALUES (2, 'New staff', NULL, 'Evening');
+    `);
+    assert.equal(legacy.prepare('SELECT staffId FROM Staff WHERE accountId = 2').get().staffId, 9);
+    assert.deepEqual(legacy.prepare('PRAGMA foreign_key_check').all(), []);
+  } finally {
+    legacy.close();
+    fs.rmSync(dbPath, { force: true });
+    fs.rmdirSync(legacyDir);
+  }
+});
+
 // ====================================================================== P1 – Account (UC01–UC04)
 test('TC01 UC01 register with valid data creates Account (email) and Customer', async () => {
   const b = new Browser();
@@ -104,6 +142,13 @@ test('TC03 UC01 duplicate phone in Customer profile is rejected', async () => {
   const r = await new Browser().post('/register', { fullName: 'X', phone: '0901234567', email: 'new1@gmail.com',
     password: 'Pickle@2026', confirmPassword: 'Pickle@2026', agree: 'on' });
   assert.equal(r.status, 400); assert.match(r.html, /phone number is already registered/);
+});
+
+test('UC01 keeps phone sign-in unambiguous across customer and staff accounts', async () => {
+  const r = await new Browser().post('/register', { fullName: 'New Customer', phone: '0912000001', email: 'phone-conflict@example.com',
+    password: 'Pickle@2026', confirmPassword: 'Pickle@2026', agree: 'on' });
+  assert.equal(r.status, 400);
+  assert.equal(one('SELECT accountId FROM Account WHERE email = ?', 'phone-conflict@example.com'), undefined);
 });
 
 test('TC04 UC01 short password and mismatch are rejected (BR07)', async () => {
@@ -205,6 +250,9 @@ test('TC13b UC03 OTP is cancelled after 5 wrong codes (BR07)', async () => {
   let r;
   for (let i = 0; i < 5; i++) r = await b.post('/reset-password', { email: 'an.nguyen@gmail.com', otp: wrongOtp, newPassword: 'Court#2026', confirmPassword: 'Court#2026' });
   assert.match(r.html, /Too many incorrect codes/);
+  const lockedOtp = one('SELECT passwordResetAttempts, passwordResetOtpHash FROM Account WHERE email = ?', 'an.nguyen@gmail.com');
+  assert.equal(lockedOtp.passwordResetAttempts, 5);
+  assert.equal(lockedOtp.passwordResetOtpHash, null);
   r = await b.post('/reset-password', { email: 'an.nguyen@gmail.com', otp, newPassword: 'Court#2026', confirmPassword: 'Court#2026' });
   assert.equal(r.status, 400); assert.match(r.html, /expired or was already used/);
 });
@@ -451,14 +499,26 @@ test('UC09 BR03 cancel 6–24h before: 50% refund → PARTIALLY_REFUNDED', async
   assert.equal(after.status, 'PARTIALLY_REFUNDED'); assert.equal(after.refundAmount, Math.round(after.amount / 2));
 });
 
-test('UC09 BR03 cancel less than 6h before is refused', async (t) => {
-  const s = slotStartingIn(0.3, 5.8);
-  if (!s) return t.skip('no slot starts within the next 6 hours at this time of day');
+test('UC09 BR03 blocks cancellation within 6h and history hides the Cancel action', async () => {
   const b = await as(CUSTOMER);
-  const { bk } = await paidBooking(b, s.date, slotKey('Court A2', s.start), 'GW-LT6-1');
-  const r = await b.post(`/bookings/${bk.bookingId}/cancel`, {});
-  assert.match(r.html, /cannot be cancelled less than 6 hours/);
-  assert.equal(one('SELECT status FROM Booking WHERE bookingId = ?', bk.bookingId).status, 'CONFIRMED');
+  const next = slotStartingIn(0, 6);
+  const date = next?.date ?? addDays(0);
+  const [courtId, slotId] = slotKey('Court A2', next?.start ?? '21:00').split(':').map(Number);
+  const id = Number(db.prepare(`INSERT INTO Booking (customerId, playDate, channel, totalAmount, status)
+    VALUES (1, ?, 'ONLINE', 100000, 'CONFIRMED')`).run(date).lastInsertRowid);
+  db.prepare('INSERT INTO BookingDetail (bookingId, courtId, slotId, price) VALUES (?, ?, ?, 100000)').run(id, courtId, slotId);
+  try {
+    const details = await b.get(`/my-bookings/${id}`);
+    assert.equal(details.status, 200);
+    assert.doesNotMatch(details.html, /Cancel<\/a>/);
+    const preview = await b.get(`/bookings/${id}/cancel`);
+    assert.match(preview.html, /cannot be cancelled less than 6 hours/);
+    await b.post(`/bookings/${id}/cancel`, {});
+    assert.equal(one('SELECT status FROM Booking WHERE bookingId = ?', id).status, 'CONFIRMED');
+  } finally {
+    db.prepare('DELETE FROM BookingDetail WHERE bookingId = ?').run(id);
+    db.prepare('DELETE FROM Booking WHERE bookingId = ?').run(id);
+  }
 });
 
 test('UC09 customer cannot cancel a walk-in booking; staff can, refund in cash', async () => {

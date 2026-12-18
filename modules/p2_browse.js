@@ -13,7 +13,7 @@ const fresh = (req, res, next) => { Booking.refreshStatuses(); return next(); };
 const customerOf = (req) => Customer.findByAccountId(req.user.accountId);
 const TYPES = [['', 'All court types'], ['INDOOR', 'Indoor'], ['OUTDOOR', 'Outdoor']];
 const isPastSlot = (date, slot) => at(date, slot.startTime) <= new Date();
-const isPlayDate = (date) => typeof date === 'string' && isDate(date) && date >= today() && addDays(date, 0) === date;
+const isPlayDate = (date) => isDate(date) && date >= today();
 const isCourtType = (type) => TYPES.some(([value]) => value === type);
 
 // ------------------------------------------------------------ Home
@@ -171,7 +171,7 @@ ${b.details.map((d) => `<tr><td>${esc(d.courtName)}</td><td>${d.startTime}–${d
       return `<a class="btn sm" href="/pay/${b.bookingId}">Pay now</a><span class="muted">${left} min left</span>
 <a class="btn sm danger" href="/bookings/${b.bookingId}/cancel">Cancel</a>`;
     }
-    if (b.status === 'CONFIRMED') return `<a class="btn sm danger" href="/bookings/${b.bookingId}/cancel">Cancel</a>`;   // «extend» UC09
+    if (b.canCancel) return `<a class="btn sm danger" href="/bookings/${b.bookingId}/cancel">Cancel</a>`;   // «extend» UC09
     if (b.status === 'COMPLETED') {                                                                                     // «extend» UC11
       const done = b.reviews.map((r) => stars(r.rating)).join(' ');
       return b.unreviewed ? `${done} <a class="btn sm" href="/reviews/new/${b.bookingId}">Review</a>` : done;
@@ -191,7 +191,7 @@ const HistoryController = {
     const details = Booking.details(b.bookingId);
     const reviews = Review.forBooking(b.bookingId);
     const courts = new Set(details.map((d) => d.courtId));
-    return { ...b, details, reviews, unreviewed: courts.size - reviews.length };
+    return { ...b, details, reviews, canCancel: Booking.canCancel(b), unreviewed: courts.size - reviews.length };
   },
   show(req, res) {
     const c = customerOf(req);
