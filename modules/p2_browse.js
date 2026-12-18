@@ -1,7 +1,5 @@
 // P2 – Browse module (Lam): UC05 Search courts, UC06 View court availability,
 // UC10 View booking history, UC11 Review court.
-const db = require('../core/db');
-const cfg = require('../core/config');
 const { layout, esc, vnd, badge, stars, select } = require('../core/view');
 const { requireRole } = require('../core/auth');
 const { today, addDays, isDate, at, fmtDate, weekday, dayType } = require('../core/time');
@@ -15,6 +13,8 @@ const fresh = (req, res, next) => { Booking.refreshStatuses(); return next(); };
 const customerOf = (req) => Customer.findByAccountId(req.user.accountId);
 const TYPES = [['', 'All court types'], ['INDOOR', 'Indoor'], ['OUTDOOR', 'Outdoor']];
 const isPastSlot = (date, slot) => at(date, slot.startTime) <= new Date();
+const isPlayDate = (date) => typeof date === 'string' && isDate(date) && date >= today() && addDays(date, 0) === date;
+const isCourtType = (type) => TYPES.some(([value]) => value === type);
 
 // ------------------------------------------------------------ Home
 function home(req, res) {
@@ -32,8 +32,7 @@ ${Review.latestByCourt(c.courtId, 1).map((r) => `<div class="review">“${esc(r.
 
 // ------------------------------------------------------------ UC05 Search courts
 const SearchCourtUI = {
-  display(req, f, results, error) {
-    const slots = Pricing.slots();
+  display(req, f, slots, results, error) {
     return layout(req, 'Search courts', `<h1>Search courts</h1><p class="sub">Find a free court by date, time slot and court type.</p>
 <form class="toolbar" method="get" action="/courts">
 <div><label>Date</label><input type="date" name="date" value="${esc(f.date)}" min="${today()}"></div>
@@ -54,31 +53,41 @@ ${results.map((r) => `<tr><td><b>${esc(r.court.name)}</b><div class="muted">${es
 
 const SearchCourtController = {
   search(req, res) {
-    const f = { date: req.query.date || today(), slotId: req.query.slotId || '', type: req.query.type || '' };
-    if (!isDate(f.date) || f.date < today()) return res.html(SearchCourtUI.display(req, f, null, 'Please choose today or a future date.'), 400);
+    const f = { date: req.query.date ?? today(), slotId: req.query.slotId ?? '', type: req.query.type ?? '' };
+    const slots = Pricing.slots();
+    let error;
+    if (!isPlayDate(f.date)) error = 'Please choose today or a future date.';
+    else if (!isCourtType(f.type)) error = 'Please choose a valid court type.';
+    else if (f.slotId !== '' && !slots.some((slot) => String(slot.slotId) === f.slotId)) error = 'Please choose a valid time slot.';
+    if (error) return res.html(SearchCourtUI.display(req, f, slots, null, error), 400);
+
     const taken = Booking.takenOn(f.date);
-    const slots = Pricing.slots().filter((s) => !(f.date === today() && isPastSlot(f.date, s)));
-    const courts = Court.search({ status: 'AVAILABLE' }).filter((c) => !f.type || c.courtType === f.type); // BR08
-    let results = courts.map((court) => {
-      if (f.slotId) {
-        const slot = slots.find((s) => String(s.slotId) === String(f.slotId));
-        if (!slot || taken.has(`${court.courtId}:${slot.slotId}`)) return null;
-        return { court, info: `${badge('AVAILABLE')} ${slot.startTime} – ${slot.endTime}`, price: vnd(Pricing.price(court.courtType, slot.slotId, f.date)) };
-      }
-      const free = slots.filter((s) => !taken.has(`${court.courtId}:${s.slotId}`));
-      if (!free.length) return null;
-      const prices = free.map((s) => Pricing.price(court.courtType, s.slotId, f.date));
-      return { court, info: `${free.length} of ${slots.length} free`, price: `${vnd(Math.min(...prices))} – ${vnd(Math.max(...prices))}` };
-    }).filter(Boolean);
-    res.html(SearchCourtUI.display(req, f, results));
+    const futureSlots = slots.filter((slot) => !isPastSlot(f.date, slot));
+    const results = Court.search({ status: 'AVAILABLE' }).filter((court) => !f.type || court.courtType === f.type)
+      .flatMap((court) => {
+        const free = futureSlots.filter((slot) => (!f.slotId || String(slot.slotId) === f.slotId)
+          && !taken.has(`${court.courtId}:${slot.slotId}`))
+          .map((slot) => ({ slot, price: Pricing.price(court.courtType, slot.slotId, f.date) }))
+          .filter(({ price }) => price != null);
+        if (!free.length) return [];
+        if (f.slotId) {
+          const [{ slot, price }] = free;
+          return [{ court, info: `${badge('AVAILABLE')} ${slot.startTime} – ${slot.endTime}`, price: vnd(price) }];
+        }
+        const prices = free.map(({ price }) => price);
+        return [{ court, info: `${free.length} of ${futureSlots.length} free`, price: `${vnd(Math.min(...prices))} – ${vnd(Math.max(...prices))}` }];
+      });
+    res.html(SearchCourtUI.display(req, f, slots, results));
   },
 };
 
 // ------------------------------------------------------------ UC06 View court availability
 const AvailabilityUI = {
-  display(req, date, type, courts, slots, taken, canBook) {
+  display(req, date, type, courts, slots, taken, canBook, error) {
     return layout(req, 'Availability', `<h1>Court availability</h1>
+${error ? `<div class="alert error">${esc(error)}</div>` : ''}
 <form class="toolbar" method="get" action="/availability">
+<input type="hidden" name="previousDate" value="${date}">
 <a class="btn gray" href="/availability?date=${addDays(date, -1)}&type=${type}" ${date <= today() ? 'style="visibility:hidden"' : ''}>‹ Previous day</a>
 <div><label>Date</label><input type="date" name="date" value="${date}" min="${today()}" onchange="this.form.submit()"></div>
 <div>${select('Court type', 'type', type, TYPES)}</div><button class="btn gray">Show</button>
@@ -94,6 +103,7 @@ ${slots.map((s) => `<tr><td class="time">${s.startTime} – ${s.endTime}</td>${c
   if (date === today() && isPastSlot(date, s)) return '<td class="cell past">–</td>';
   if (taken.has(key)) return '<td class="cell taken">Booked</td>';
   const p = Pricing.price(c.courtType, s.slotId, date);
+  if (p == null) return '<td class="cell taken">No price</td>';
   return `<td class="cell free">${canBook ? `<label><input type="checkbox" name="slot" value="${key}" data-price="${p}"><span class="p">${vnd(p)}</span></label>` : `<span class="p">${vnd(p)}</span>`}</td>`;
 }).join('')}</tr>`).join('')}</table></div>
 ${canBook ? `<div class="toolbar" style="justify-content:flex-end"><span id="sel" class="muted">No slot selected</span><button class="btn">Continue to booking</button></div>
@@ -109,14 +119,19 @@ sel.textContent=on.length?on.length+' slot(s) · '+fmt(on.reduce((s,x)=>s+Number
 
 const AvailabilityController = {
   show(req, res) {
-    let date = req.query.date || today();
-    if (!isDate(date) || date < today()) date = today();
-    const type = req.query.type || '';
+    const requestedDate = req.query.date ?? today();
+    const requestedType = req.query.type ?? '';
+    const validDate = isPlayDate(requestedDate);
+    const validType = isCourtType(requestedType);
+    const previousDate = isPlayDate(req.query.previousDate) ? req.query.previousDate : today();
+    const date = validDate ? requestedDate : previousDate;
+    const type = validType ? requestedType : '';
+    const error = !validDate ? 'Please choose today or a future date.' : !validType ? 'Please choose a valid court type.' : '';
     const courts = Court.available(type);           // BR08
     const slots = Pricing.slots();
     const taken = Booking.takenOn(date);            // BR02
     const canBook = req.user && req.user.role === 'CUSTOMER';
-    res.html(AvailabilityUI.display(req, date, type, courts, slots, taken, canBook));
+    res.html(AvailabilityUI.display(req, date, type, courts, slots, taken, canBook, error), error ? 400 : 200);
   },
 };
 
@@ -128,12 +143,27 @@ const HistoryUI = {
 <form class="toolbar" method="get" action="/my-bookings"><div>${select('Status', 'status', status,
   statuses.map((s) => [s, s ? s.replace('_', ' ').toLowerCase() : 'All statuses']))}</div><button class="btn gray">Filter</button>
 <a class="btn" href="/availability">+ Book a court</a></form>
-${!rows.length ? '<div class="card">You have no bookings yet. <a href="/availability">Book a court</a></div>' : `
+${!rows.length ? (status ? '<div class="card">No bookings match this status. <a href="/my-bookings">Clear filter</a></div>'
+  : '<div class="card">You have no bookings yet. <a href="/availability">Book a court</a></div>') : `
 <table class="data"><tr><th>#</th><th>Play date</th><th>Courts &amp; time</th><th class="num">Amount</th><th>Status</th><th>Actions</th></tr>
 ${rows.map((b) => `<tr><td>#${b.bookingId}</td><td>${weekday(b.playDate)} ${fmtDate(b.playDate)}</td>
 <td>${b.details.map((d) => `${esc(d.courtName)} · ${d.startTime}–${d.endTime}`).join('<br>')}</td>
 <td class="num">${vnd(b.totalAmount - b.discountAmount)}${b.discountAmount ? `<div class="muted">-${vnd(b.discountAmount)} promo</div>` : ''}</td>
-<td>${badge(b.status)}</td><td class="actions">${HistoryUI.actions(b)}</td></tr>`).join('')}</table>`}`);
+<td>${badge(b.status)}</td><td class="actions"><a class="btn sm gray" href="/my-bookings/${b.bookingId}">View details</a>${HistoryUI.actions(b)}</td></tr>`).join('')}</table>`}`);
+  },
+  details(req, b) {
+    return layout(req, 'Booking details', `<h1>Booking #${b.bookingId}</h1>
+<p class="sub">${weekday(b.playDate)} ${fmtDate(b.playDate)} · ${badge(b.status)}</p>
+<div class="summary"><div class="card"><h2>Court and time</h2>
+<table class="data"><tr><th>Court</th><th>Time</th><th class="num">Price</th></tr>
+${b.details.map((d) => `<tr><td>${esc(d.courtName)}</td><td>${d.startTime}–${d.endTime}</td><td class="num">${vnd(d.price)}</td></tr>`).join('')}
+</table></div>
+<div class="card"><h2>Price summary</h2>
+<div class="kv"><span>Subtotal</span><span>${vnd(b.totalAmount)}</span></div>
+<div class="kv"><span>Discount</span><span>-${vnd(b.discountAmount)}</span></div>
+<div class="kv total"><span>Total</span><span>${vnd(Booking.payable(b))}</span></div>
+<div class="actions">${HistoryUI.actions(b)}</div></div></div>
+<p class="small"><a href="/my-bookings">Back to my bookings</a></p>`);
   },
   actions(b) {
     if (b.status === 'PENDING_PAYMENT') {
@@ -154,13 +184,22 @@ const HistoryController = {
   list(req, res) {
     const c = customerOf(req);
     const status = req.query.status || '';
-    const rows = Booking.listByCustomer(c.customerId, status).map((b) => {
-      const details = Booking.details(b.bookingId);
-      const reviews = Review.forBooking(b.bookingId);
-      const courts = new Set(details.map((d) => d.courtId));
-      return { ...b, details, reviews, unreviewed: courts.size - reviews.length };
-    });
+    const rows = Booking.listByCustomer(c.customerId, status).map(HistoryController.withDetails);
     res.html(HistoryUI.display(req, rows, status));
+  },
+  withDetails(b) {
+    const details = Booking.details(b.bookingId);
+    const reviews = Review.forBooking(b.bookingId);
+    const courts = new Set(details.map((d) => d.courtId));
+    return { ...b, details, reviews, unreviewed: courts.size - reviews.length };
+  },
+  show(req, res) {
+    const c = customerOf(req);
+    const b = Booking.findById(req.params.id);
+    if (!b || b.customerId !== c?.customerId) {
+      return res.html(layout(req, 'Booking unavailable', '<h1>Booking unavailable</h1><p><a href="/my-bookings">Back to my bookings</a></p>'), 404);
+    }
+    return res.html(HistoryUI.details(req, HistoryController.withDetails(b)));
   },
 };
 
@@ -170,6 +209,8 @@ const ReviewUI = {
     return layout(req, 'Review court', `<form class="card form narrow" method="post" action="/reviews/${b.bookingId}">
 <h1>Review your game</h1><p class="sub">Booking #${b.bookingId} · ${fmtDate(courts[0].playDate)}</p>
 ${courts.length > 1 ? select('Court', 'courtId', v.courtId, courts.map((c) => [c.courtId, c.courtName])) : `<input type="hidden" name="courtId" value="${courts[0].courtId}"><p><b>${esc(courts[0].courtName)}</b></p>`}
+${errors.courtId ? `<div class="msg">${esc(errors.courtId)}</div>` : ''}
+${errors.submit ? `<div class="alert error">${esc(errors.submit)}</div>` : ''}
 <label>Rating</label><div class="rating">${[5, 4, 3, 2, 1].map((n) => `<label class="check"><input type="radio" name="rating" value="${n}" ${String(v.rating) === String(n) ? 'checked' : ''}> ${stars(n)}</label>`).join('')}</div>
 ${errors.rating ? `<div class="msg">${esc(errors.rating)}</div>` : ''}
 <label for="comment">Comment</label><textarea id="comment" name="comment" rows="4" maxlength="500">${esc(v.comment || '')}</textarea>
@@ -185,21 +226,32 @@ const ReviewController = {
     const b = Booking.findById(req.params.id);
     if (!b || b.customerId !== c.customerId) { res.html(layout(req, 'Not found', '<h1>Booking not found</h1>'), 404); return null; }
     if (b.status !== 'COMPLETED') { req.flash('error', 'You can only review a completed booking.'); res.redirect('/my-bookings'); return null; }
-    const courts = [...new Map(Booking.details(b.bookingId).map((d) => [d.courtId, d])).values()]
-      .filter((d) => !Review.exists(b.bookingId, d.courtId));                 // one review per (bookingId, courtId)
+    const bookedCourts = [...new Map(Booking.details(b.bookingId).map((d) => [d.courtId, d])).values()];
+    const reviewed = new Set(Review.forBooking(b.bookingId).map((r) => r.courtId));
+    const courts = bookedCourts.filter((d) => !reviewed.has(d.courtId));
     if (!courts.length) { req.flash('error', 'You have already reviewed every court of this booking.'); res.redirect('/my-bookings'); return null; }
-    return { c, b, courts };
+    return { c, b, courts, reviewed };
   },
   form(req, res) { const x = ReviewController.load(req, res); if (x) res.html(ReviewUI.display(req, x.b, x.courts)); },
   submit(req, res) {
     const x = ReviewController.load(req, res); if (!x) return;
-    const v = { courtId: req.body.courtId, rating: Number(req.body.rating), comment: String(req.body.comment || '').trim() };
+    const v = { courtId: Number(req.body.courtId), rating: Number(req.body.rating), comment: String(req.body.comment || '').trim() };
     const errors = {};
-    if (!(v.rating >= 1 && v.rating <= 5)) errors.rating = 'Please choose 1 to 5 stars.';
+    if (!Number.isInteger(v.rating) || v.rating < 1 || v.rating > 5) errors.rating = 'Please choose 1 to 5 stars.';
     if (v.comment.length > 500) errors.comment = 'Comment must be at most 500 characters.';
-    if (!x.courts.some((c) => String(c.courtId) === String(v.courtId))) errors.rating = 'Invalid court.';
+    if (x.reviewed.has(v.courtId)) errors.courtId = 'Already reviewed.';
+    else if (!x.courts.some((c) => c.courtId === v.courtId)) errors.courtId = 'Invalid court.';
     if (Object.keys(errors).length) return res.html(ReviewUI.display(req, x.b, x.courts, v, errors), 400);
-    Review.create(x.c.customerId, Number(v.courtId), x.b.bookingId, v.rating, v.comment);
+    try {
+      Review.create(x.c.customerId, v.courtId, x.b.bookingId, v.rating, v.comment);
+    } catch (error) {
+      if (error.errcode === 2067) {
+        req.flash('error', 'Already reviewed.');
+        return res.redirect(`/reviews/new/${x.b.bookingId}`);
+      }
+      console.error(error);
+      return res.html(ReviewUI.display(req, x.b, x.courts, v, { submit: 'Could not save the review. Please try again.' }), 500);
+    }
     req.flash('success', 'Thank you! Your review has been posted.');
     return res.redirect('/my-bookings');
   },
@@ -210,6 +262,7 @@ module.exports = function register(app) {
   app.get('/courts', fresh, SearchCourtController.search);
   app.get('/availability', fresh, AvailabilityController.show);
   app.get('/my-bookings', requireRole('CUSTOMER'), fresh, HistoryController.list);
+  app.get('/my-bookings/:id', requireRole('CUSTOMER'), fresh, HistoryController.show);
   app.get('/reviews/new/:id', requireRole('CUSTOMER'), fresh, ReviewController.form);
-  app.post('/reviews/:id', requireRole('CUSTOMER'), ReviewController.submit);
+  app.post('/reviews/:id', requireRole('CUSTOMER'), fresh, ReviewController.submit);
 };
