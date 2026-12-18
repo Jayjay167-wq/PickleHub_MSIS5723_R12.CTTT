@@ -236,9 +236,84 @@ test('UC06 availability grid shows prices and hides maintenance court', async ()
   assert.match(r.html, /slotgrid/); assert.doesNotMatch(r.html, /Court B2/);
 });
 
+test('UC05 rejects unknown court type and time slot filters', async () => {
+  const b = new Browser();
+  const date = addDays(5);
+  const futureYear = addDays(370).slice(0, 4);
+  const invalidDate = await b.get(`/courts?date=${futureYear}-02-31`);
+  assert.equal(invalidDate.status, 400);
+  for (const filter of ['type=OTHER', 'slotId=99999']) {
+    const r = await b.get(`/courts?date=${date}&${filter}`);
+    assert.equal(r.status, 400);
+    assert.doesNotMatch(r.html, /court\(s\) found/);
+  }
+});
+
+test('UC05 and UC06 exclude slots without a matching price', async () => {
+  const date = addDays(5);
+  const slot = one("SELECT slotId FROM TimeSlot WHERE startTime = '08:00'");
+  const key = slotKey('Court A1', '08:00');
+  const prices = db.prepare("SELECT * FROM PriceRule WHERE courtType = 'INDOOR' AND slotId = ?").all(slot.slotId);
+  db.prepare("DELETE FROM PriceRule WHERE courtType = 'INDOOR' AND slotId = ?").run(slot.slotId);
+  try {
+    const search = await new Browser().get(`/courts?date=${date}&slotId=${slot.slotId}&type=INDOOR`);
+    assert.match(search.html, /No court matches/);
+    const grid = await (await as(CUSTOMER)).get(`/availability?date=${date}&type=INDOOR`);
+    assert.match(grid.html, /No price/);
+    assert.doesNotMatch(grid.html, new RegExp(`value="${key}"`));
+  } finally {
+    const insert = db.prepare('INSERT INTO PriceRule (priceRuleId, courtType, slotId, dayType, pricePerSlot) VALUES (?, ?, ?, ?, ?)');
+    for (const p of prices) insert.run(p.priceRuleId, p.courtType, p.slotId, p.dayType, p.pricePerSlot);
+  }
+});
+
+test('UC06 invalid date preserves the previously shown availability grid', async () => {
+  const previousDate = addDays(5);
+  const r = await new Browser().get(`/availability?date=${addDays(-1)}&previousDate=${previousDate}&type=INDOOR`);
+  assert.equal(r.status, 400);
+  assert.match(r.html, /Please choose today or a future date/);
+  assert.ok(r.html.includes(`name="date" value="${previousDate}"`));
+  assert.match(r.html, /slotgrid/);
+});
+
 test('UC10 booking history lists own bookings with play date', async () => {
   const r = await (await as(CUSTOMER)).get('/my-bookings');
   assert.match(r.html, /My bookings/); assert.match(r.html, /Court A1/);
+});
+
+test('UC10 opens a booking from history with its slots and price summary', async () => {
+  const b = await as(CUSTOMER);
+  const booking = one("SELECT bookingId FROM Booking WHERE customerId = 1 AND status = 'COMPLETED' ORDER BY bookingId LIMIT 1");
+  const history = await b.get('/my-bookings?status=COMPLETED');
+  assert.match(history.html, new RegExp(`href="/my-bookings/${booking.bookingId}"`));
+  const details = await b.get(`/my-bookings/${booking.bookingId}`);
+  assert.equal(details.status, 200);
+  assert.match(details.html, /Court A1/);
+  assert.match(details.html, /18:00/);
+  assert.match(details.html, /Subtotal/);
+  assert.match(details.html, /Discount/);
+
+  const other = one("SELECT bookingId FROM Booking WHERE customerId = 2 AND status = 'COMPLETED' LIMIT 1");
+  const unavailable = await b.get(`/my-bookings/${other.bookingId}`);
+  assert.equal(unavailable.status, 404);
+  assert.match(unavailable.html, /Booking unavailable/);
+  assert.doesNotMatch(unavailable.html, /Price summary|Court A1/);
+});
+
+test('UC10 shows a clear empty state and lets customers clear the status filter', async () => {
+  const r = await (await as(CUSTOMER)).get('/my-bookings?status=EXPIRED');
+  assert.match(r.html, /No bookings match this status/);
+  assert.match(r.html, /href="\/my-bookings">Clear filter/);
+});
+
+test('UC11 rejects fractional stars without recording a review', async () => {
+  const b = await as(CUSTOMER);
+  const booking = one(`SELECT b.bookingId, d.courtId FROM Booking b JOIN BookingDetail d ON d.bookingId = b.bookingId
+    WHERE b.customerId = 1 AND b.status = 'COMPLETED'
+    AND NOT EXISTS (SELECT 1 FROM Review r WHERE r.bookingId = b.bookingId AND r.courtId = d.courtId)`);
+  const r = await b.post(`/reviews/${booking.bookingId}`, { courtId: booking.courtId, rating: '4.5' });
+  assert.equal(r.status, 400);
+  assert.equal(one('SELECT COUNT(*) n FROM Review WHERE bookingId = ? AND courtId = ?', booking.bookingId, booking.courtId).n, 0);
 });
 
 test('UC11 review: only COMPLETED, one review per (booking, court) (BR05)', async () => {
