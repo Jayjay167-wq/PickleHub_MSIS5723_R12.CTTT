@@ -16,7 +16,21 @@ const Booking = require('../models/Booking');
 const OWNER = requireRole('OWNER');
 const fresh = (req, res, next) => { Booking.refreshStatuses(); return next(); };
 const hasErrors = (e) => Object.keys(e).length > 0;
-const int = (v) => (String(v ?? '').trim() === '' ? NaN : Number(String(v).replace(/[.,\s]/g, '')));
+function parseWholeNumber(value) {
+  if (typeof value !== 'string' || !/^\d{1,16}$/.test(value.trim())) return NaN;
+  const number = Number(value);
+  return Number.isSafeInteger(number) ? number : NaN;
+}
+
+function parseVnd(value) {
+  if (typeof value !== 'string') return NaN;
+  const amount = value.trim();
+  // Accept consistently grouped thousands without interpreting decimals as VND.
+  if (/^\d{1,3}([.,   ])\d{3}(?:\1\d{3})*$/.test(amount)) {
+    return parseWholeNumber(amount.replace(/[.,   ]/g, ''));
+  }
+  return parseWholeNumber(amount);
+}
 
 // ------------------------------------------------------------ Dashboard
 function dashboard(req, res) {
@@ -210,9 +224,9 @@ ${field('Price per slot (VND) *', 'pricePerSlot', ruleForm.pricePerSlot || '', {
     const updates = [];
     for (const s of Pricing.slots()) for (const [t, d] of PRICE_COLS) {
       const name = `p_${t}_${d}_${s.slotId}`;
-      const raw = String(req.body[name] ?? '').trim();
-      if (raw === '') continue; // allow slots without all 4 prices set yet
-      const v = int(raw);
+      const raw = req.body[name] ?? '';
+      if (typeof raw === 'string' && !raw.trim()) continue; // allow slots without all 4 prices set yet
+      const v = parseVnd(raw);
       if (!Number.isInteger(v) || v <= 0) bad.add(name); else updates.push([t, s.slotId, d, v]);
     }
     if (bad.size) {
@@ -229,12 +243,12 @@ ${field('Price per slot (VND) *', 'pricePerSlot', ruleForm.pricePerSlot || '', {
     const parsed = parseHourSlot(f.start, f.end);
     let err = parsed.error || '';
     if (!err && Pricing.slotExistsByStart(parsed.start)) err = 'Time slot already exists.';
-    const rawPrices = PRICE_COLS.map(([t, d]) => [t, d, String(f[`n_${t}_${d}`] ?? '').trim()]);
-    const hasAnyPrice = rawPrices.some(([, , raw]) => raw !== '');
+    const rawPrices = PRICE_COLS.map(([t, d]) => [t, d, f[`n_${t}_${d}`] ?? '']);
+    const hasAnyPrice = rawPrices.some(([, , raw]) => typeof raw !== 'string' || raw.trim() !== '');
     const prices = [];
     if (!err && hasAnyPrice) {
       for (const [t, d, raw] of rawPrices) {
-        const p = int(raw);
+        const p = parseVnd(raw);
         if (!Number.isInteger(p) || p <= 0) { err = 'Please enter valid positive prices for all four price cells (or leave all blank).'; break; }
         prices.push([t, d, p]);
       }
@@ -292,7 +306,7 @@ ${err ? `<div class="alert error">${esc(err)}</div>` : ''}
     courtType: String(b.courtType || '').trim(),
     slotId: Number(b.slotId),
     dayType: String(b.dayType || '').trim(),
-    pricePerSlot: int(b.pricePerSlot),
+    pricePerSlot: parseVnd(b.pricePerSlot),
   }),
 
   validateRule(v, excludeId = null) {
@@ -369,11 +383,11 @@ ${field('Code *', 'code', v.code, { errors: e, hint: codeLocked ? 'Code cannot c
   },
   read: (b) => ({
     code: String(b.code || '').trim().toUpperCase(),
-    discountPercent: int(b.discountPercent),
-    maxDiscount: int(b.maxDiscount),
+    discountPercent: parseWholeNumber(b.discountPercent),
+    maxDiscount: parseVnd(b.maxDiscount),
     startDate: String(b.startDate || '').trim(),
     endDate: String(b.endDate || '').trim(),
-    usageLimit: int(b.usageLimit),
+    usageLimit: parseWholeNumber(b.usageLimit),
     status: String(b.status || '').trim(),
   }),
   validate(v, existing = null) {

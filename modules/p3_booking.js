@@ -466,12 +466,15 @@ boxes.forEach(b=>b.addEventListener('change',upd)); upd();
     const b = Booking.findById(req.params.id);
     if (!b || b.channel !== 'WALK_IN') return notFound(req, res);
     const details = Booking.details(b.bookingId);
+    const cash = Payment.cashTotalsFor(b.bookingId);
     return res.html(layout(req, 'Counter receipt', `<div class="card narrow">
 <h1>Counter receipt</h1><p class="sub">Booking #${b.bookingId} · ${fmtDate(b.playDate)} · ${badge(b.status)}</p>
 <p><b>${esc(b.guestName)}</b></p>
 <ul>${details.map((d) => `<li>${esc(d.courtName)} · ${esc(d.startTime)}–${esc(d.endTime)} · ${vnd(d.price)}</li>`).join('')}</ul>
 <div class="kv"><span>Discount</span><span>-${vnd(b.discountAmount)}</span></div>
-<div class="kv total"><span>Cash collected</span><span>${vnd(Booking.payable(b))}</span></div>
+<div class="kv"><span>Cash collected</span><span>${vnd(cash.collected)}</span></div>
+<div class="kv"><span>Cash refunded</span><span>${vnd(cash.refunded)}</span></div>
+<div class="kv total"><span>Net cash</span><span>${vnd(cash.collected - cash.refunded)}</span></div>
 <p><a href="/front-desk?date=${b.playDate}">Back to front desk</a></p></div>`));
   },
 };

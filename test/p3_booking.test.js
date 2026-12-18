@@ -374,3 +374,20 @@ test('UC13 walk-in booking validates fields, rejects BR02 conflict, supports pro
   assert.equal(conflict.status, 400);
   assert.match(conflict.html, /just been booked by someone else/);
 });
+
+test('UC13 receipt shows original cash, refund, and net after cancellation', async () => {
+  const staff = await as(STAFF);
+  const date = addDays(20);
+  await staff.post('/front-desk/walk-in', {
+    date, slot: slotKey('Court A1', '10:00'), guestName: 'Receipt Customer', guestPhone: '0908111222',
+  });
+  const booking = lastBooking();
+  await staff.post(`/front-desk/bookings/${booking.bookingId}/cancel`, {});
+
+  const receipt = await staff.get(`/front-desk/walk-in/${booking.bookingId}/receipt`);
+  const gross = booking.totalAmount.toLocaleString('vi-VN');
+  assert.equal(receipt.status, 200);
+  assert.ok(receipt.html.includes(`<span>Cash collected</span><span>${gross}`));
+  assert.ok(receipt.html.includes(`<span>Cash refunded</span><span>${gross}`));
+  assert.match(receipt.html, /<span>Net cash<\/span><span>0\s/);
+});

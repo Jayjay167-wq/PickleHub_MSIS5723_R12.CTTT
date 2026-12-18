@@ -196,6 +196,31 @@ test('UC16 search, update restrictions when usedCount > 0, and D-Promo hard dele
   assert.equal(one('SELECT * FROM Promotion WHERE promotionId = ?', w15.promotionId), undefined);
 });
 
+test('UC15 and UC16 validate whole numbers before storing prices or discounts', async () => {
+  const owner = await asOwner();
+  const rule = one("SELECT * FROM PriceRule WHERE courtType = 'INDOOR' AND dayType = 'WEEKDAY' ORDER BY slotId LIMIT 1");
+  const ruleForm = { courtType: rule.courtType, slotId: String(rule.slotId), dayType: rule.dayType };
+  const invalidPrice = await owner.post(`/admin/prices/rules/${rule.priceRuleId}`, { ...ruleForm, pricePerSlot: '15.5' });
+  assert.equal(invalidPrice.status, 400);
+  assert.equal(one('SELECT pricePerSlot FROM PriceRule WHERE priceRuleId = ?', rule.priceRuleId).pricePerSlot, rule.pricePerSlot);
+
+  const validPrice = await owner.post(`/admin/prices/rules/${rule.priceRuleId}`, { ...ruleForm, pricePerSlot: '150.000' });
+  assert.match(validPrice.html, /has been updated/);
+  assert.equal(one('SELECT pricePerSlot FROM PriceRule WHERE priceRuleId = ?', rule.priceRuleId).pricePerSlot, 150000);
+
+  const promo = { code: 'WHOLE15', discountPercent: '15', maxDiscount: '50,000', usageLimit: '10',
+    startDate: addDays(0), endDate: addDays(2), status: 'ACTIVE' };
+  for (const invalid of [{ discountPercent: '1.5' }, { usageLimit: '1,5' }, { maxDiscount: '1.2.3' }]) {
+    assert.equal((await owner.post('/admin/promotions', { ...promo, ...invalid })).status, 400);
+  }
+  assert.equal(one('SELECT promotionId FROM Promotion WHERE code = ?', promo.code), undefined);
+  assert.match((await owner.post('/admin/promotions', promo)).html, /has been created/);
+  const saved = one('SELECT discountPercent, maxDiscount, usageLimit FROM Promotion WHERE code = ?', promo.code);
+  assert.equal(saved.discountPercent, 15);
+  assert.equal(saved.maxDiscount, 50000);
+  assert.equal(saved.usageLimit, 10);
+});
+
 // ---------------- UC17: Search, username/email/optional phone, Update email+Staff atomic, Lock D4a
 test('UC17 search, optional phone, update email + profile atomically, and D4a already locked', async () => {
   const o = await asOwner();

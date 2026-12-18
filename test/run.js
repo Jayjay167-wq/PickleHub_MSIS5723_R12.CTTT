@@ -243,6 +243,17 @@ test('TC13a UC02 sign in ignores an external next= link (no open redirect)', asy
   }
 });
 
+test('UC02 returns a canonical local route after sign-in', async () => {
+  const next = '/courts/../my-bookings?status=COMPLETED#history';
+  const response = await fetch(BASE + '/sign-in?next=' + encodeURIComponent(next), {
+    method: 'POST',
+    redirect: 'manual',
+    body: new URLSearchParams({ username: CUSTOMER[0], password: CUSTOMER[1] }),
+  });
+  assert.equal(response.status, 302);
+  assert.equal(response.headers.get('location'), '/my-bookings?status=COMPLETED#history');
+});
+
 test('TC13b UC03 OTP is cancelled after 5 wrong codes (BR07)', async () => {
   const b = new Browser();
   const otp = otpFrom((await b.post('/forgot-password', { email: 'an.nguyen@gmail.com' })).html);

@@ -18,6 +18,11 @@ const Payment = {
   paidAmount: (bookingId) => db.prepare(
     `SELECT COALESCE(SUM(amount - refundAmount),0) n FROM Payment WHERE bookingId = ? AND status IN ${COLLECTED}`).get(bookingId).n,
 
+  cashTotalsFor: (bookingId) => db.prepare(
+    `SELECT COALESCE(SUM(amount), 0) AS collected, COALESCE(SUM(refundAmount), 0) AS refunded
+     FROM Payment WHERE bookingId = ? AND method = 'CASH' AND status IN ${COLLECTED}`
+  ).get(bookingId),
+
   create: (bookingId, method, amount, status = 'PENDING') => Number(db.prepare(
     'INSERT INTO Payment (bookingId, method, amount, status) VALUES (?, ?, ?, ?)').run(bookingId, method, amount, status).lastInsertRowid),
 

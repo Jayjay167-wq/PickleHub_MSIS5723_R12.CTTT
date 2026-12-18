@@ -18,8 +18,17 @@ const OTP_MINUTES = cfg.OTP_MINUTES;   // BR07
 const DEMO_SHOW_OTP = cfg.DEMO_MODE;   // demo only: show the OTP on screen because no real email is sent
 
 const clean = (s) => String(s ?? '').trim();
-// Only same-site paths such as /my-bookings; '//evil.com' and '/\\evil.com' would leave the site (open redirect)
-const safeNext = (next) => (typeof next === 'string' && /^\/(?![\/\\])/.test(next) ? next : null);
+const RETURN_URL_BASE = new URL('https://picklehub.invalid');
+
+// Resolve the return path before trusting the destination.
+function safeNext(next) {
+  if (typeof next !== 'string' || !next.startsWith('/') || /[\s\\]/.test(next)) return null;
+  const destination = URL.parse(next, RETURN_URL_BASE);
+  if (!destination || destination.origin !== RETURN_URL_BASE.origin || destination.pathname.startsWith('//')) {
+    return null;
+  }
+  return destination.pathname + destination.search + destination.hash;
+}
 const MAX_OTP_ATTEMPTS = 5;     // BR07: after 5 wrong codes the OTP is cancelled and a new one must be requested
 const normPhone = (s) => clean(s).replace(/[\s.-]/g, '');
 
