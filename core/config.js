@@ -15,5 +15,5 @@ module.exports = {
   //  - staff can check customers in at any time on the play date (BR04 window not enforced),
   //    and bookings only become NO_SHOW after the play date has passed.
   // Set to false to apply every rule strictly.
-  DEMO_MODE: true,
+  DEMO_MODE: process.env.PICKLEHUB_DEMO_MODE ? process.env.PICKLEHUB_DEMO_MODE === 'true' : true,
 };
