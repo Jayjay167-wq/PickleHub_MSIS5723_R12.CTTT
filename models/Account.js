@@ -12,15 +12,24 @@ const Account = {
   findByEmail: (email) => db.prepare('SELECT * FROM Account WHERE email = ?').get(norm(email)),
 
   // UC01 / UC17: the email must not be used by any account, whatever its role
-  existsByEmail: (email) => !!Account.findByEmail(email),
+  existsByEmail: (email, excludeAccountId = null) =>
+    !!db.prepare('SELECT 1 FROM Account WHERE email = ? AND accountId IS NOT ?').get(norm(email), excludeAccountId),
 
-  // username is the sign-in name; it is set to the email when the account is created
-  create: (email, passwordHash, role) => {
+  existsByUsername: (username, excludeAccountId = null) =>
+    !!db.prepare('SELECT 1 FROM Account WHERE lower(username) = lower(?) AND accountId IS NOT ?')
+      .get(String(username ?? '').trim(), excludeAccountId),
+
+  // username defaults to email when omitted (UC01); UC17 may pass a dedicated username
+  create: (email, passwordHash, role, username = null) => {
     const e = norm(email);
+    const u = String(username ?? '').trim() || e;
     const r = db.prepare('INSERT INTO Account (username, passwordHash, role, status, createdAt, email) VALUES (?, ?, ?, ?, ?, ?)')
-      .run(e, passwordHash, role, 'ACTIVE', nowSql(), e);
+      .run(u, passwordHash, role, 'ACTIVE', nowSql(), e);
     return Account.findById(Number(r.lastInsertRowid));
   },
+
+  updateEmail: (accountId, email) =>
+    db.prepare('UPDATE Account SET email = ? WHERE accountId = ?').run(norm(email), accountId),
 
   verifyPassword: (account, rawPassword) => auth.verifyPassword(rawPassword, account.passwordHash),
 

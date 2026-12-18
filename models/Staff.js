@@ -2,15 +2,46 @@
 const db = require('../core/db');
 
 const Staff = {
-  all: () => db.prepare(`SELECT s.*, a.email, a.status FROM Staff s JOIN Account a ON a.accountId = s.accountId ORDER BY s.fullName`).all(),
-  findById: (staffId) => db.prepare(`SELECT s.*, a.email, a.status FROM Staff s JOIN Account a ON a.accountId = s.accountId WHERE s.staffId = ?`).get(staffId),
+  all: () => db.prepare(
+    `SELECT s.*, a.username, a.email, a.status
+     FROM Staff s JOIN Account a ON a.accountId = s.accountId
+     ORDER BY s.fullName`
+  ).all(),
+
+  search: ({ keyword = '', status = '' } = {}) => {
+    const kw = `%${String(keyword || '').trim()}%`;
+    return db.prepare(
+      `SELECT s.*, a.username, a.email, a.status
+       FROM Staff s JOIN Account a ON a.accountId = s.accountId
+       WHERE (s.fullName LIKE ? OR a.username LIKE ? OR a.email LIKE ?)
+         AND (? = '' OR a.status = ?)
+       ORDER BY s.fullName`
+    ).all(kw, kw, kw, status, status);
+  },
+
+  findById: (staffId) => db.prepare(
+    `SELECT s.*, a.username, a.email, a.status
+     FROM Staff s JOIN Account a ON a.accountId = s.accountId
+     WHERE s.staffId = ?`
+  ).get(staffId),
+
   findByAccountId: (accountId) => db.prepare('SELECT * FROM Staff WHERE accountId = ?').get(accountId),
-  phoneUsed: (phone, excludeStaffId = null) => !!db.prepare(
-    'SELECT 1 FROM Staff WHERE phone = ? AND staffId IS NOT ? UNION SELECT 1 FROM Customer WHERE phone = ?').get(phone, excludeStaffId, phone),
+
+  phoneUsed: (phone, excludeStaffId = null) => {
+    if (!phone) return false;
+    return !!db.prepare(
+      'SELECT 1 FROM Staff WHERE phone = ? AND staffId IS NOT ? UNION SELECT 1 FROM Customer WHERE phone = ?'
+    ).get(phone, excludeStaffId, phone);
+  },
+
   create: (accountId, fullName, phone, shift) => db.prepare(
-    'INSERT INTO Staff (accountId, fullName, phone, shift) VALUES (?, ?, ?, ?)').run(accountId, fullName, phone, shift),
+    'INSERT INTO Staff (accountId, fullName, phone, shift) VALUES (?, ?, ?, ?)'
+  ).run(accountId, fullName, phone || null, shift),
+
   update: (staffId, fullName, phone, shift) => db.prepare(
-    'UPDATE Staff SET fullName = ?, phone = ?, shift = ? WHERE staffId = ?').run(fullName, phone, shift, staffId),
+    'UPDATE Staff SET fullName = ?, phone = ?, shift = ? WHERE staffId = ?'
+  ).run(fullName, phone || null, shift, staffId),
+
   setAccountStatus: (accountId, status) => db.prepare('UPDATE Account SET status = ? WHERE accountId = ?').run(status, accountId),
 };
 

@@ -4,7 +4,18 @@ const { today } = require('../core/time');
 
 const Promotion = {
   all: () => db.prepare('SELECT * FROM Promotion ORDER BY endDate DESC, code').all(),
+
+  search: ({ keyword = '', status = '' } = {}) => {
+    const kw = String(keyword || '').trim();
+    return db.prepare(
+      `SELECT * FROM Promotion
+       WHERE code LIKE ? AND (? = '' OR status = ?)
+       ORDER BY endDate DESC, code`
+    ).all(`%${kw}%`, status, status);
+  },
+
   findById: (id) => db.prepare('SELECT * FROM Promotion WHERE promotionId = ?').get(id),
+
   existsByCode: (code, excludeId = null) =>
     !!db.prepare('SELECT 1 FROM Promotion WHERE upper(code) = upper(?) AND promotionId IS NOT ?').get(code, excludeId),
 
@@ -22,12 +33,18 @@ const Promotion = {
 
   incrementUsage: (id) => db.prepare('UPDATE Promotion SET usedCount = usedCount + 1 WHERE promotionId = ?').run(id),
 
-  create: (p) => db.prepare(`INSERT INTO Promotion (code, discountPercent, maxDiscount, startDate, endDate, usageLimit, status)
-    VALUES (upper(?), ?, ?, ?, ?, ?, ?)`).run(p.code, p.discountPercent, p.maxDiscount, p.startDate, p.endDate, p.usageLimit, p.status),
+  create: (p) => db.prepare(
+    `INSERT INTO Promotion (code, discountPercent, maxDiscount, startDate, endDate, usageLimit, usedCount, status)
+     VALUES (upper(?), ?, ?, ?, ?, ?, 0, ?)`
+  ).run(p.code, p.discountPercent, p.maxDiscount, p.startDate, p.endDate, p.usageLimit, p.status),
 
-  update: (id, p) => db.prepare(`UPDATE Promotion SET code = upper(?), discountPercent = ?, maxDiscount = ?, startDate = ?,
-    endDate = ?, usageLimit = ?, status = ? WHERE promotionId = ?`)
-    .run(p.code, p.discountPercent, p.maxDiscount, p.startDate, p.endDate, p.usageLimit, p.status, id),
+  update: (id, p) => db.prepare(
+    `UPDATE Promotion SET code = upper(?), discountPercent = ?, maxDiscount = ?, startDate = ?,
+       endDate = ?, usageLimit = ?, status = ? WHERE promotionId = ?`
+  ).run(p.code, p.discountPercent, p.maxDiscount, p.startDate, p.endDate, p.usageLimit, p.status, id),
+
+  // D-Promo: hard delete only when usedCount = 0
+  remove: (id) => db.prepare('DELETE FROM Promotion WHERE promotionId = ?').run(id),
 };
 
 module.exports = Promotion;

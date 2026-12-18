@@ -498,17 +498,17 @@ test('UC13 walk-in booking: customerId null, CASH payment SUCCESS, Booking CONFI
 // ====================================================================== P4 – Admin (UC14–UC18)
 test('UC14 add court; duplicate name refused', async () => {
   const o = await as(OWNER);
-  let r = await o.post('/admin/courts', { name: 'Court C1', courtType: 'INDOOR', status: 'AVAILABLE', description: 'New' });
+  let r = await o.post('/admin/courts', { name: 'Court C1', courtType: 'INDOOR', status: 'AVAILABLE', description: 'New', imageUrl: 'https://example.com/c1.jpg' });
   assert.match(r.html, /has been added/);
   r = await o.post('/admin/courts', { name: 'court c1', courtType: 'INDOOR', status: 'AVAILABLE' });
-  assert.equal(r.status, 400); assert.match(r.html, /already has this name/);
+  assert.equal(r.status, 400); assert.match(r.html, /Court name already exists/);
 });
 
 test('UC14 BR09 court with future bookings cannot be deleted', async () => {
   const o = await as(OWNER);
   const c = one("SELECT courtId FROM Court WHERE name = 'Court A2'");
   const r = await o.post(`/admin/courts/${c.courtId}/delete`, {});
-  assert.match(r.html, /upcoming bookings and cannot be removed/);
+  assert.match(r.html, /future bookings and cannot be deleted/);
 });
 
 test('UC15 BR09 time slot with future bookings cannot be deleted', async () => {
@@ -519,10 +519,10 @@ test('UC15 BR09 time slot with future bookings cannot be deleted', async () => {
   assert.match(r.html, /upcoming bookings and cannot be deleted/);
 });
 
-test('UC15 overlapping time slot refused; prices must be valid', async () => {
+test('UC15 non-hour time slot refused (06:00-22:00 fixed 1-hour slots)', async () => {
   const o = await as(OWNER);
-  const r = await o.post('/admin/slots', { start: '06:30', end: '07:30', n_INDOOR_WEEKDAY: '1', n_INDOOR_WEEKEND: '1', n_OUTDOOR_WEEKDAY: '1', n_OUTDOOR_WEEKEND: '1' });
-  assert.equal(r.status, 400); assert.match(r.html, /overlaps/);
+  const r = await o.post('/admin/slots', { start: '06:30', end: '07:30', n_INDOOR_WEEKDAY: '10000', n_INDOOR_WEEKEND: '10000', n_OUTDOOR_WEEKDAY: '10000', n_OUTDOOR_WEEKEND: '10000' });
+  assert.equal(r.status, 400); assert.match(r.html, /on the hour between 06:00 and 21:00/);
 });
 
 test('UC16 promotion: duplicate code, end before start, percent out of 1–100', async () => {
@@ -533,7 +533,7 @@ test('UC16 promotion: duplicate code, end before start, percent out of 1–100',
   r = await o.post('/admin/promotions', { ...base, code: 'NEW15', discountPercent: '15', startDate: addDays(5), endDate: addDays(1) });
   assert.match(r.html, /End date must not be before/);
   r = await o.post('/admin/promotions', { ...base, code: 'NEW15', discountPercent: '150', startDate: addDays(0), endDate: addDays(5) });
-  assert.match(r.html, /1–100%/);
+  assert.match(r.html, /1\.\.100/);
   r = await o.post('/admin/promotions', { ...base, code: 'NEW15', discountPercent: '15', startDate: addDays(0), endDate: addDays(5) });
   assert.match(r.html, /has been created/);
 });
@@ -541,25 +541,34 @@ test('UC16 promotion: duplicate code, end before start, percent out of 1–100',
 test('UC17 create staff: Account(STAFF, email) + Staff; email unique across roles; lock instead of delete', async () => {
   const o = await as(OWNER);
   let r = await o.post('/admin/staff', { fullName: 'Vo Thanh', email: 'an.nguyen@gmail.com', phone: '0912000009', shift: 'Morning', password: 'Staff@456' });
-  assert.match(r.html, /already used by another account/);
+  assert.match(r.html, /Email already in use/);
   r = await o.post('/admin/staff', { fullName: 'Vo Thanh', email: 'thanh@picklehub.vn', phone: '0912000009', shift: 'Morning', password: 'Staff@456' });
   assert.match(r.html, /has been created/);
   const a = one("SELECT * FROM Account WHERE email = 'thanh@picklehub.vn'");
   assert.equal(a.role, 'STAFF');
   const s = one('SELECT * FROM Staff WHERE accountId = ?', a.accountId);
-  await o.post(`/admin/staff/${s.staffId}/toggle`, {});
+  await o.post(`/admin/staff/${s.staffId}/delete`, {});
   assert.equal(one('SELECT status FROM Account WHERE accountId = ?', a.accountId).status, 'LOCKED');
   assert.equal((await new Browser().signIn('thanh@picklehub.vn', 'Staff@456')).status, 403);
 });
 
-test('UC18 revenue report: net = amount − refundAmount; occupancy; CSV export', async () => {
+test('UC18 revenue report: C2 playDate, C3 net = amount − refundAmount; occupancy; Excel export', async () => {
   const o = await as(OWNER);
   const from = addDays(-40); const to = addDays(0);
   const r = await o.get(`/admin/reports?from=${from}&to=${to}`);
   assert.match(r.html, /Net revenue/); assert.match(r.html, /Occupancy/);
-  const expected = one(`SELECT SUM(amount - refundAmount) n FROM Payment WHERE status IN ('SUCCESS','PARTIALLY_REFUNDED','REFUNDED')
-    AND date(paidAt) BETWEEN ? AND ?`, from, to).n;
+  const expected = one(
+    `SELECT COALESCE(SUM(p.amount - p.refundAmount), 0) n
+     FROM Payment p JOIN Booking b ON b.bookingId = p.bookingId
+     WHERE b.playDate BETWEEN ? AND ? AND p.status IN ('SUCCESS', 'PARTIALLY_REFUNDED')`,
+    from, to
+  ).n;
   assert.ok(r.html.includes(Number(expected).toLocaleString('vi-VN')), 'net revenue shown');
+  const xlsxRes = await fetch(`${BASE}/admin/reports.xlsx?from=${from}&to=${to}`, { headers: { cookie: o.cookie } });
+  assert.equal(xlsxRes.status, 200);
+  assert.match(xlsxRes.headers.get('content-type') || '', /spreadsheetml\.sheet/);
+  const buf = Buffer.from(await xlsxRes.arrayBuffer());
+  assert.equal(buf[0], 0x50); assert.equal(buf[1], 0x4b); // ZIP PK signature
   const csv = await o.get(`/admin/reports.csv?from=${from}&to=${to}`);
   assert.match(csv.html, /Net \(VND\)/);
 });
