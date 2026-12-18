@@ -1,5 +1,4 @@
-// P4 – Admin module (Khoa): UC14 Manage courts, UC15 Manage pricing & time slots,
-// UC16 Manage promotions, UC17 Manage staff accounts, UC18 View revenue report.
+// Owner operations and reporting (UC14–UC18).
 const db = require('../core/db');
 const { layout, esc, vnd, badge, select, field } = require('../core/view');
 const { requireRole, hashPassword } = require('../core/auth');
@@ -14,7 +13,10 @@ const Account = require('../models/Account');
 const Booking = require('../models/Booking');
 
 const OWNER = requireRole('OWNER');
-const fresh = (req, res, next) => { Booking.refreshStatuses(); return next(); };
+const fresh = (req, res, next) => {
+  Booking.refreshStatuses();
+  return next();
+};
 const hasErrors = (e) => Object.keys(e).length > 0;
 function parseWholeNumber(value) {
   if (typeof value !== 'string' || !/^\d{1,16}$/.test(value.trim())) return NaN;
@@ -32,32 +34,56 @@ function parseVnd(value) {
   return parseWholeNumber(amount);
 }
 
-// ------------------------------------------------------------ Dashboard
+// Dashboard
 function dashboard(req, res) {
   const one = (sql, ...p) => db.prepare(sql).get(...p).n;
   const monthStart = today().slice(0, 8) + '01';
   const nextMonth = addDays(monthStart, 32).slice(0, 8) + '01';
-  const recent = db.prepare(
-    `SELECT b.*, c.fullName FROM Booking b LEFT JOIN Customer c ON c.customerId = b.customerId
+  const recent = db
+    .prepare(
+      `SELECT b.*, c.fullName FROM Booking b LEFT JOIN Customer c ON c.customerId = b.customerId
      ORDER BY b.bookingId DESC LIMIT 8`
-  ).all();
-  res.html(layout(req, 'Dashboard', `<h1>Owner dashboard</h1><p class="sub">${weekday(today())} ${fmtDate(today())}</p>
+    )
+    .all();
+  res.html(
+    layout(
+      req,
+      'Dashboard',
+      `<h1>Owner dashboard</h1><p class="sub">${weekday(today())} ${fmtDate(today())}</p>
 <div class="grid">
-<div class="card stat"><b>${vnd(one(
-  "SELECT COALESCE(SUM(p.amount - p.refundAmount),0) n FROM Payment p JOIN Booking b ON b.bookingId = p.bookingId WHERE p.status IN ('SUCCESS','PARTIALLY_REFUNDED') AND b.playDate >= ? AND b.playDate < ?",
-  monthStart, nextMonth
-))}</b><span>Net revenue this month</span></div>
+<div class="card stat"><b>${vnd(
+        one(
+          "SELECT COALESCE(SUM(p.amount - p.refundAmount),0) n FROM Payment p JOIN Booking b ON b.bookingId = p.bookingId WHERE p.status IN ('SUCCESS','PARTIALLY_REFUNDED') AND b.playDate >= ? AND b.playDate < ?",
+          monthStart,
+          nextMonth
+        )
+      )}</b><span>Net revenue this month</span></div>
 <div class="card stat"><b>${one("SELECT COUNT(*) n FROM Booking WHERE playDate = ? AND status IN ('CONFIRMED','CHECKED_IN','COMPLETED')", today())}</b><span>Bookings today</span></div>
 <div class="card stat"><b>${one("SELECT COUNT(*) n FROM Court WHERE status = 'AVAILABLE'")} / ${one('SELECT COUNT(*) n FROM Court')}</b><span>Courts open</span></div>
 <div class="card stat"><b>${one('SELECT COUNT(*) n FROM Customer')}</b><span>Customers</span></div></div>
 <h2>Latest bookings</h2><table class="data"><tr><th>#</th><th>Customer</th><th>Channel</th><th class="num">Amount</th><th>Status</th></tr>
-${recent.map((b) => `<tr><td>#${b.bookingId}</td><td>${esc(b.fullName || b.guestName || '')}</td><td>${b.channel === 'WALK_IN' ? 'Walk-in' : 'Online'}</td>
-<td class="num">${vnd(b.totalAmount - b.discountAmount)}</td><td>${badge(b.status)}</td></tr>`).join('')}</table>`));
+${recent
+  .map(
+    (
+      b
+    ) => `<tr><td>#${b.bookingId}</td><td>${esc(b.fullName || b.guestName || '')}</td><td>${b.channel === 'WALK_IN' ? 'Walk-in' : 'Online'}</td>
+<td class="num">${vnd(b.totalAmount - b.discountAmount)}</td><td>${badge(b.status)}</td></tr>`
+  )
+  .join('')}</table>`
+    )
+  );
 }
 
-// ------------------------------------------------------------ UC14 Manage courts
-const COURT_TYPES = [['INDOOR', 'Indoor'], ['OUTDOOR', 'Outdoor']];
-const COURT_STATUS = [['AVAILABLE', 'Available'], ['MAINTENANCE', 'Maintenance'], ['INACTIVE', 'Inactive']];
+// UC14 Manage courts
+const COURT_TYPES = [
+  ['INDOOR', 'Indoor'],
+  ['OUTDOOR', 'Outdoor'],
+];
+const COURT_STATUS = [
+  ['AVAILABLE', 'Available'],
+  ['MAINTENANCE', 'Maintenance'],
+  ['INACTIVE', 'Inactive'],
+];
 
 const CourtUI = {
   form(action, v = {}, errors = {}, title = 'Add court') {
@@ -70,20 +96,33 @@ ${field('Image URL', 'imageUrl', v.imageUrl, { errors, hint: 'Optional court ima
 <button class="btn full">${title === 'Add court' ? 'Add court' : 'Save changes'}</button></form>`;
   },
   list(req, f, courts, v, errors) {
-    return layout(req, 'Manage courts', `<h1>Manage courts</h1>
+    return layout(
+      req,
+      'Manage courts',
+      `<h1>Manage courts</h1>
 <form class="toolbar" method="get" action="/admin/courts">
 <div><label>Keyword</label><input name="keyword" value="${esc(f.keyword)}" placeholder="Name or description"></div>
 <div>${select('Court type', 'courtType', f.courtType, [['', 'All types'], ...COURT_TYPES])}</div>
 <div>${select('Status', 'status', f.status, [['', 'All statuses'], ...COURT_STATUS])}</div>
 <button class="btn gray">Search</button></form>
 <div class="cols2" style="grid-template-columns:1.6fr 1fr"><div>
-${courts.length ? `<table class="data"><tr><th>Court</th><th>Type</th><th>Status</th><th>Rating</th><th></th></tr>
-${courts.map((c) => `<tr><td><b>${esc(c.name)}</b><div class="muted">${esc(c.description)}</div></td><td>${c.courtType}</td><td>${badge(c.status)}</td>
+${
+  courts.length
+    ? `<table class="data"><tr><th>Court</th><th>Type</th><th>Status</th><th>Rating</th><th></th></tr>
+${courts
+  .map(
+    (
+      c
+    ) => `<tr><td><b>${esc(c.name)}</b><div class="muted">${esc(c.description)}</div></td><td>${c.courtType}</td><td>${badge(c.status)}</td>
 <td>${c.reviewCount ? `${c.avgRating} ★ (${c.reviewCount})` : '–'}</td>
 <td class="actions"><a class="btn sm gray" href="/admin/courts/${c.courtId}/edit">Edit</a>
-<form method="post" action="/admin/courts/${c.courtId}/delete" onsubmit="return confirm('Set this court to INACTIVE?')"><button class="btn sm danger">Delete</button></form></td></tr>`).join('')}</table>`
-    : '<div class="card">No courts found</div>'}</div>
-${CourtUI.form('/admin/courts', v, errors)}</div>`);
+<form method="post" action="/admin/courts/${c.courtId}/delete" onsubmit="return confirm('Set this court to INACTIVE?')"><button class="btn sm danger">Delete</button></form></td></tr>`
+  )
+  .join('')}</table>`
+    : '<div class="card">No courts found</div>'
+}</div>
+${CourtUI.form('/admin/courts', v, errors)}</div>`
+    );
   },
 };
 
@@ -121,13 +160,26 @@ const CourtController = {
   },
   edit(req, res, v = null, errors = {}) {
     const c = Court.findById(req.params.id);
-    if (!c) { req.flash('error', 'Court no longer exists.'); return res.redirect('/admin/courts'); }
-    res.html(layout(req, 'Edit court', `<div class="narrow">${CourtUI.form(`/admin/courts/${c.courtId}`, v || c, errors, `Edit ${esc(c.name)}`)}
-<p class="small"><a href="/admin/courts">Back to courts</a></p></div>`), hasErrors(errors) ? 400 : 200);
+    if (!c) {
+      req.flash('error', 'Court no longer exists.');
+      return res.redirect('/admin/courts');
+    }
+    res.html(
+      layout(
+        req,
+        'Edit court',
+        `<div class="narrow">${CourtUI.form(`/admin/courts/${c.courtId}`, v || c, errors, `Edit ${esc(c.name)}`)}
+<p class="small"><a href="/admin/courts">Back to courts</a></p></div>`
+      ),
+      hasErrors(errors) ? 400 : 200
+    );
   },
   update(req, res) {
     const c = Court.findById(req.params.id);
-    if (!c) { req.flash('error', 'Court no longer exists.'); return res.redirect('/admin/courts'); }
+    if (!c) {
+      req.flash('error', 'Court no longer exists.');
+      return res.redirect('/admin/courts');
+    }
     const v = CourtController.read(req.body);
     const e = CourtController.validate(v, c.courtId);
     if (hasErrors(e)) return CourtController.edit(req, res, v, e);
@@ -137,11 +189,17 @@ const CourtController = {
   },
   remove(req, res) {
     const c = Court.findById(req.params.id);
-    if (!c) { req.flash('error', 'Court no longer exists.'); return res.redirect('/admin/courts'); }
+    if (!c) {
+      req.flash('error', 'Court no longer exists.');
+      return res.redirect('/admin/courts');
+    }
     if (c.status === 'INACTIVE') {
       req.flash('error', 'Court is already inactive.');
     } else if (Court.hasFutureBookings(c.courtId)) {
-      req.flash('error', `${c.name} has future bookings and cannot be deleted. Set status to INACTIVE through Update instead (BR09).`);
+      req.flash(
+        'error',
+        `${c.name} has future bookings and cannot be deleted. Set status to INACTIVE through Update instead (BR09).`
+      );
     } else {
       Court.setStatus(c.courtId, 'INACTIVE');
       req.flash('success', `${c.name} has been set to INACTIVE.`);
@@ -150,9 +208,17 @@ const CourtController = {
   },
 };
 
-// ------------------------------------------------------------ UC15 Manage pricing & time slots
-const PRICE_COLS = [['INDOOR', 'WEEKDAY'], ['INDOOR', 'WEEKEND'], ['OUTDOOR', 'WEEKDAY'], ['OUTDOOR', 'WEEKEND']];
-const DAY_TYPES = [['WEEKDAY', 'Weekday'], ['WEEKEND', 'Weekend']];
+// UC15 Manage pricing & time slots
+const PRICE_COLS = [
+  ['INDOOR', 'WEEKDAY'],
+  ['INDOOR', 'WEEKEND'],
+  ['OUTDOOR', 'WEEKDAY'],
+  ['OUTDOOR', 'WEEKEND'],
+];
+const DAY_TYPES = [
+  ['WEEKDAY', 'Weekday'],
+  ['WEEKEND', 'Weekend'],
+];
 const HOUR_RE = /^(0[6-9]|1\d|2[01]):00$/;
 
 function parseHourSlot(startRaw, endRaw = '') {
@@ -163,13 +229,24 @@ function parseHourSlot(startRaw, endRaw = '') {
   }
   const expectedEnd = `${pad(Number(start.slice(0, 2)) + 1)}:00`;
   if (endIn && endIn !== expectedEnd) {
-    return { error: `Invalid time slot: end time must be ${expectedEnd} (1-hour slot within 06:00–22:00).` };
+    return {
+      error: `Invalid time slot: end time must be ${expectedEnd} (1-hour slot within 06:00–22:00).`,
+    };
   }
   return { start, end: expectedEnd };
 }
 
 const PricingController = {
-  page(req, res, bad = new Set(), slotForm = {}, slotErr = '', ruleForm = {}, ruleErrors = {}, status = 200) {
+  page(
+    req,
+    res,
+    bad = new Set(),
+    slotForm = {},
+    slotErr = '',
+    ruleForm = {},
+    ruleErrors = {},
+    status = 200
+  ) {
     const slots = Pricing.slots();
     const m = Pricing.matrix();
     const f = {
@@ -178,17 +255,27 @@ const PricingController = {
       slotId: String(req.query.slotId || ''),
     };
     const rules = Pricing.searchRules(f);
-    res.html(layout(req, 'Pricing & time slots', `<h1>Pricing &amp; time slots</h1>
+    res.html(
+      layout(
+        req,
+        'Pricing & time slots',
+        `<h1>Pricing &amp; time slots</h1>
 <p class="sub">Fixed 1-hour slots (06:00–22:00). Prices are per slot in VND. Weekend = Saturday and Sunday.</p>
 
 <h2>Time slots &amp; price matrix</h2>
 <div class="cols2" style="grid-template-columns:2fr 1fr"><form method="post" action="/admin/prices">
 <table class="data"><tr><th>Time slot</th>${PRICE_COLS.map(([t, d]) => `<th class="num">${t.toLowerCase()}<br>${d.toLowerCase()}</th>`).join('')}<th></th></tr>
-${slots.map((s) => `<tr><td><b>${s.startTime} – ${s.endTime}</b></td>${PRICE_COLS.map(([t, d]) => {
-  const name = `p_${t}_${d}_${s.slotId}`;
-  return `<td class="num"><input name="${name}" value="${esc(m[`${t}|${d}|${s.slotId}`] ?? '')}" style="width:92px;text-align:right;padding:6px;border:1px solid ${bad.has(name) ? '#d64545' : '#cdd3d9'};border-radius:5px"></td>`;
-}).join('')}<td class="actions"><a class="btn sm gray" href="/admin/slots/${s.slotId}/edit">Edit</a>
-<button class="btn sm danger" formaction="/admin/slots/${s.slotId}/delete" onclick="return confirm('Delete slot ${s.startTime}?')">Delete</button></td></tr>`).join('')}
+${slots
+  .map(
+    (s) => `<tr><td><b>${s.startTime} – ${s.endTime}</b></td>${PRICE_COLS.map(([t, d]) => {
+      const name = `p_${t}_${d}_${s.slotId}`;
+      return `<td class="num"><input name="${name}" value="${esc(m[`${t}|${d}|${s.slotId}`] ?? '')}" style="width:92px;text-align:right;padding:6px;border:1px solid ${bad.has(name) ? '#d64545' : '#cdd3d9'};border-radius:5px"></td>`;
+    }).join(
+      ''
+    )}<td class="actions"><a class="btn sm gray" href="/admin/slots/${s.slotId}/edit">Edit</a>
+<button class="btn sm danger" formaction="/admin/slots/${s.slotId}/delete" onclick="return confirm('Delete slot ${s.startTime}?')">Delete</button></td></tr>`
+  )
+  .join('')}
 </table><div class="toolbar" style="justify-content:flex-end"><button class="btn">Save prices</button></div></form>
 
 <form class="card form" method="post" action="/admin/slots"><h2>Add time slot</h2>
@@ -206,31 +293,54 @@ ${PRICE_COLS.map(([t, d]) => field(`Price ${t.toLowerCase()} ${d.toLowerCase()}`
 <div>${select('Time slot', 'slotId', f.slotId, [['', 'All slots'], ...slots.map((s) => [s.slotId, `${s.startTime} – ${s.endTime}`])])}</div>
 <button class="btn gray">Search</button></form>
 <div class="cols2" style="grid-template-columns:1.6fr 1fr"><div>
-${rules.length ? `<table class="data"><tr><th>Court type</th><th>Time slot</th><th>Day type</th><th class="num">Price</th><th></th></tr>
-${rules.map((r) => `<tr><td>${r.courtType}</td><td>${r.startTime} – ${r.endTime}</td><td>${r.dayType}</td><td class="num">${vnd(r.pricePerSlot)}</td>
+${
+  rules.length
+    ? `<table class="data"><tr><th>Court type</th><th>Time slot</th><th>Day type</th><th class="num">Price</th><th></th></tr>
+${rules
+  .map(
+    (
+      r
+    ) => `<tr><td>${r.courtType}</td><td>${r.startTime} – ${r.endTime}</td><td>${r.dayType}</td><td class="num">${vnd(r.pricePerSlot)}</td>
 <td class="actions"><a class="btn sm gray" href="/admin/prices/rules/${r.priceRuleId}/edit">Edit</a>
-<form method="post" action="/admin/prices/rules/${r.priceRuleId}/delete" onsubmit="return confirm('Delete this price rule?')"><button class="btn sm danger">Delete</button></form></td></tr>`).join('')}</table>`
-    : '<div class="card">No records found</div>'}</div>
+<form method="post" action="/admin/prices/rules/${r.priceRuleId}/delete" onsubmit="return confirm('Delete this price rule?')"><button class="btn sm danger">Delete</button></form></td></tr>`
+  )
+  .join('')}</table>`
+    : '<div class="card">No records found</div>'
+}</div>
 <form class="card form" method="post" action="/admin/prices/rules"><h2>Add price rule</h2>
 ${select('Court type', 'courtType', ruleForm.courtType || 'INDOOR', COURT_TYPES, { errors: ruleErrors })}
-${select('Time slot', 'slotId', ruleForm.slotId || (slots[0]?.slotId ?? ''), slots.map((s) => [s.slotId, `${s.startTime} – ${s.endTime}`]), { errors: ruleErrors })}
+${select(
+  'Time slot',
+  'slotId',
+  ruleForm.slotId || (slots[0]?.slotId ?? ''),
+  slots.map((s) => [s.slotId, `${s.startTime} – ${s.endTime}`]),
+  { errors: ruleErrors }
+)}
 ${select('Day type', 'dayType', ruleForm.dayType || 'WEEKDAY', DAY_TYPES, { errors: ruleErrors })}
 ${field('Price per slot (VND) *', 'pricePerSlot', ruleForm.pricePerSlot || '', { errors: ruleErrors, attrs: 'inputmode="numeric"' })}
-<button class="btn full">Add price rule</button></form></div>`), status);
+<button class="btn full">Add price rule</button></form></div>`
+      ),
+      status
+    );
   },
 
   savePrices(req, res) {
     const bad = new Set();
     const updates = [];
-    for (const s of Pricing.slots()) for (const [t, d] of PRICE_COLS) {
-      const name = `p_${t}_${d}_${s.slotId}`;
-      const raw = req.body[name] ?? '';
-      if (typeof raw === 'string' && !raw.trim()) continue; // allow slots without all 4 prices set yet
-      const v = parseVnd(raw);
-      if (!Number.isInteger(v) || v <= 0) bad.add(name); else updates.push([t, s.slotId, d, v]);
-    }
+    for (const s of Pricing.slots())
+      for (const [t, d] of PRICE_COLS) {
+        const name = `p_${t}_${d}_${s.slotId}`;
+        const raw = req.body[name] ?? '';
+        if (typeof raw === 'string' && !raw.trim()) continue; // allow slots without all 4 prices set yet
+        const v = parseVnd(raw);
+        if (!Number.isInteger(v) || v <= 0) bad.add(name);
+        else updates.push([t, s.slotId, d, v]);
+      }
     if (bad.size) {
-      req.session.flash = { type: 'error', text: 'Price per slot must be a positive whole number (VND). Fix the highlighted cells.' };
+      req.session.flash = {
+        type: 'error',
+        text: 'Price per slot must be a positive whole number (VND). Fix the highlighted cells.',
+      };
       return PricingController.page(req, res, bad, {}, '', {}, {}, 400);
     }
     db.transaction(() => updates.forEach((u) => Pricing.setPrice(...u)));
@@ -249,7 +359,10 @@ ${field('Price per slot (VND) *', 'pricePerSlot', ruleForm.pricePerSlot || '', {
     if (!err && hasAnyPrice) {
       for (const [t, d, raw] of rawPrices) {
         const p = parseVnd(raw);
-        if (!Number.isInteger(p) || p <= 0) { err = 'Please enter valid positive prices for all four price cells (or leave all blank).'; break; }
+        if (!Number.isInteger(p) || p <= 0) {
+          err = 'Please enter valid positive prices for all four price cells (or leave all blank).';
+          break;
+        }
         prices.push([t, d, p]);
       }
     }
@@ -261,27 +374,45 @@ ${field('Price per slot (VND) *', 'pricePerSlot', ruleForm.pricePerSlot || '', {
 
   editSlot(req, res, form = null, err = '') {
     const s = Pricing.slotById(req.params.id);
-    if (!s) { req.flash('error', 'Time slot no longer exists.'); return res.redirect('/admin/prices'); }
+    if (!s) {
+      req.flash('error', 'Time slot no longer exists.');
+      return res.redirect('/admin/prices');
+    }
     const v = form || { start: s.startTime, end: s.endTime };
-    res.html(layout(req, 'Edit time slot', `<div class="narrow"><form class="card form" method="post" action="/admin/slots/${s.slotId}">
+    res.html(
+      layout(
+        req,
+        'Edit time slot',
+        `<div class="narrow"><form class="card form" method="post" action="/admin/slots/${s.slotId}">
 <h2>Edit time slot ${s.startTime} – ${s.endTime}</h2>
 ${err ? `<div class="alert error">${esc(err)}</div>` : ''}
 <div class="row"><div><label>Start (06:00–21:00)</label><input type="time" name="start" value="${esc(v.start || '')}" step="3600"></div>
 <div><label>End (auto +1h)</label><input type="time" name="end" value="${esc(v.end || '')}" step="3600"></div></div>
 <button class="btn full">Save changes</button></form>
-<p class="small"><a href="/admin/prices">Back to pricing &amp; time slots</a></p></div>`), err ? 400 : 200);
+<p class="small"><a href="/admin/prices">Back to pricing &amp; time slots</a></p></div>`
+      ),
+      err ? 400 : 200
+    );
   },
 
   updateSlot(req, res) {
     const s = Pricing.slotById(req.params.id);
-    if (!s) { req.flash('error', 'Time slot no longer exists.'); return res.redirect('/admin/prices'); }
+    if (!s) {
+      req.flash('error', 'Time slot no longer exists.');
+      return res.redirect('/admin/prices');
+    }
     const parsed = parseHourSlot(req.body.start, req.body.end);
     if (parsed.error) return PricingController.editSlot(req, res, req.body, parsed.error);
     if (Pricing.slotExistsByStart(parsed.start, s.slotId)) {
       return PricingController.editSlot(req, res, req.body, 'Time slot already exists.');
     }
     if (parsed.start !== s.startTime && Pricing.slotInUse(s.slotId)) {
-      return PricingController.editSlot(req, res, req.body, 'Cannot update time of a slot that bookings already reference.');
+      return PricingController.editSlot(
+        req,
+        res,
+        req.body,
+        'Cannot update time of a slot that bookings already reference.'
+      );
     }
     Pricing.updateSlot(s.slotId, parsed.start, parsed.end);
     req.flash('success', `Time slot updated to ${parsed.start} – ${parsed.end}.`);
@@ -290,11 +421,20 @@ ${err ? `<div class="alert error">${esc(err)}</div>` : ''}
 
   deleteSlot(req, res) {
     const s = Pricing.slotById(req.params.id);
-    if (!s) { req.flash('error', 'Time slot no longer exists.'); return res.redirect('/admin/prices'); }
+    if (!s) {
+      req.flash('error', 'Time slot no longer exists.');
+      return res.redirect('/admin/prices');
+    }
     if (Pricing.slotHasFutureBookings(s.slotId)) {
-      req.flash('error', `Slot ${s.startTime} – ${s.endTime} has upcoming bookings and cannot be deleted (BR09).`);
+      req.flash(
+        'error',
+        `Slot ${s.startTime} – ${s.endTime} has upcoming bookings and cannot be deleted (BR09).`
+      );
     } else if (Pricing.slotInUse(s.slotId)) {
-      req.flash('error', `Slot ${s.startTime} – ${s.endTime} is referenced by existing bookings and cannot be deleted (BR09).`);
+      req.flash(
+        'error',
+        `Slot ${s.startTime} – ${s.endTime} is referenced by existing bookings and cannot be deleted (BR09).`
+      );
     } else {
       Pricing.deleteSlot(s.slotId);
       req.flash('success', `Slot ${s.startTime} – ${s.endTime} deleted.`);
@@ -314,7 +454,8 @@ ${err ? `<div class="alert error">${esc(err)}</div>` : ''}
     if (!['INDOOR', 'OUTDOOR'].includes(v.courtType)) e.courtType = 'Invalid court type.';
     if (!Number.isInteger(v.slotId) || !Pricing.slotById(v.slotId)) e.slotId = 'Unknown time slot.';
     if (!['WEEKDAY', 'WEEKEND'].includes(v.dayType)) e.dayType = 'Invalid day type.';
-    if (!Number.isInteger(v.pricePerSlot) || v.pricePerSlot <= 0) e.pricePerSlot = 'Price per slot must be greater than 0.';
+    if (!Number.isInteger(v.pricePerSlot) || v.pricePerSlot <= 0)
+      e.pricePerSlot = 'Price per slot must be greater than 0.';
     if (!hasErrors(e) && Pricing.ruleExists(v.courtType, v.slotId, v.dayType, excludeId)) {
       e.pricePerSlot = 'Price rule already exists.';
     }
@@ -332,22 +473,41 @@ ${err ? `<div class="alert error">${esc(err)}</div>` : ''}
 
   editRule(req, res, form = null, errors = {}) {
     const r = Pricing.ruleById(req.params.id);
-    if (!r) { req.flash('error', 'Price rule no longer exists.'); return res.redirect('/admin/prices'); }
+    if (!r) {
+      req.flash('error', 'Price rule no longer exists.');
+      return res.redirect('/admin/prices');
+    }
     const v = form || r;
     const slots = Pricing.slots();
-    res.html(layout(req, 'Edit price rule', `<div class="narrow"><form class="card form" method="post" action="/admin/prices/rules/${r.priceRuleId}">
+    res.html(
+      layout(
+        req,
+        'Edit price rule',
+        `<div class="narrow"><form class="card form" method="post" action="/admin/prices/rules/${r.priceRuleId}">
 <h2>Edit price rule</h2>
 ${select('Court type', 'courtType', v.courtType, COURT_TYPES, { errors })}
-${select('Time slot', 'slotId', v.slotId, slots.map((s) => [s.slotId, `${s.startTime} – ${s.endTime}`]), { errors })}
+${select(
+  'Time slot',
+  'slotId',
+  v.slotId,
+  slots.map((s) => [s.slotId, `${s.startTime} – ${s.endTime}`]),
+  { errors }
+)}
 ${select('Day type', 'dayType', v.dayType, DAY_TYPES, { errors })}
 ${field('Price per slot (VND) *', 'pricePerSlot', v.pricePerSlot, { errors, attrs: 'inputmode="numeric"' })}
 <button class="btn full">Save changes</button></form>
-<p class="small"><a href="/admin/prices">Back to pricing &amp; time slots</a></p></div>`), hasErrors(errors) ? 400 : 200);
+<p class="small"><a href="/admin/prices">Back to pricing &amp; time slots</a></p></div>`
+      ),
+      hasErrors(errors) ? 400 : 200
+    );
   },
 
   updateRule(req, res) {
     const r = Pricing.ruleById(req.params.id);
-    if (!r) { req.flash('error', 'Price rule no longer exists.'); return res.redirect('/admin/prices'); }
+    if (!r) {
+      req.flash('error', 'Price rule no longer exists.');
+      return res.redirect('/admin/prices');
+    }
     const v = PricingController.readRule(req.body);
     const e = PricingController.validateRule(v, r.priceRuleId);
     if (hasErrors(e)) return PricingController.editRule(req, res, req.body, e);
@@ -358,15 +518,25 @@ ${field('Price per slot (VND) *', 'pricePerSlot', v.pricePerSlot, { errors, attr
 
   deleteRule(req, res) {
     const r = Pricing.ruleById(req.params.id);
-    if (!r) { req.flash('error', 'Price rule no longer exists.'); return res.redirect('/admin/prices'); }
+    if (!r) {
+      req.flash('error', 'Price rule no longer exists.');
+      return res.redirect('/admin/prices');
+    }
     Pricing.deleteRule(r.priceRuleId);
     req.flash('success', 'Price rule has been deleted.');
     return res.redirect('/admin/prices');
   },
 };
 
-// ------------------------------------------------------------ UC16 Manage promotions
-const promoState = (p) => (p.status !== 'ACTIVE' ? 'INACTIVE' : p.endDate < today() ? 'EXPIRED' : p.usedCount >= p.usageLimit ? 'USED UP' : 'ACTIVE');
+// UC16 Manage promotions
+const promoState = (p) =>
+  p.status !== 'ACTIVE'
+    ? 'INACTIVE'
+    : p.endDate < today()
+      ? 'EXPIRED'
+      : p.usedCount >= p.usageLimit
+        ? 'USED UP'
+        : 'ACTIVE';
 
 const PromotionController = {
   form(action, v = {}, e = {}, title = 'Add promotion', existing = null) {
@@ -378,11 +548,22 @@ ${field('Code *', 'code', v.code, { errors: e, hint: codeLocked ? 'Code cannot c
 <div class="row"><div>${field('Start date *', 'startDate', v.startDate || today(), { type: 'date', errors: e })}</div>
 <div>${field('End date *', 'endDate', v.endDate || addDays(today(), 30), { type: 'date', errors: e })}</div></div>
 <div class="row"><div>${field('Usage limit *', 'usageLimit', v.usageLimit, { errors: e })}</div>
-<div>${select('Status', 'status', v.status || 'ACTIVE', [['ACTIVE', 'Active'], ['INACTIVE', 'Inactive']], { errors: e })}</div></div>
+<div>${select(
+      'Status',
+      'status',
+      v.status || 'ACTIVE',
+      [
+        ['ACTIVE', 'Active'],
+        ['INACTIVE', 'Inactive'],
+      ],
+      { errors: e }
+    )}</div></div>
 <button class="btn full">${title === 'Add promotion' ? 'Add promotion' : 'Save changes'}</button></form>`;
   },
   read: (b) => ({
-    code: String(b.code || '').trim().toUpperCase(),
+    code: String(b.code || '')
+      .trim()
+      .toUpperCase(),
     discountPercent: parseWholeNumber(b.discountPercent),
     maxDiscount: parseVnd(b.maxDiscount),
     startDate: String(b.startDate || '').trim(),
@@ -394,7 +575,8 @@ ${field('Code *', 'code', v.code, { errors: e, hint: codeLocked ? 'Code cannot c
     const e = {};
     const id = existing ? existing.promotionId : null;
     if (!/^[A-Z0-9_-]{3,30}$/.test(v.code)) e.code = 'Code must be 3–30 letters, digits, _ or -.';
-    else if (existing && existing.usedCount > 0 && v.code !== existing.code) e.code = 'Code cannot change after use.';
+    else if (existing && existing.usedCount > 0 && v.code !== existing.code)
+      e.code = 'Code cannot change after use.';
     else if (Promotion.existsByCode(v.code, id)) e.code = 'Promotion code already exists.';
 
     if (!Number.isInteger(v.discountPercent) || v.discountPercent < 1 || v.discountPercent > 100) {
@@ -405,7 +587,8 @@ ${field('Code *', 'code', v.code, { errors: e, hint: codeLocked ? 'Code cannot c
     }
     if (!isDate(v.startDate)) e.startDate = 'Invalid start date.';
     if (!isDate(v.endDate)) e.endDate = 'Invalid end date.';
-    else if (isDate(v.startDate) && v.endDate < v.startDate) e.endDate = 'End date must not be before start date.';
+    else if (isDate(v.startDate) && v.endDate < v.startDate)
+      e.endDate = 'End date must not be before start date.';
 
     if (!Number.isInteger(v.usageLimit) || v.usageLimit < 1) {
       e.usageLimit = 'Usage limit must be at least 1.';
@@ -418,21 +601,41 @@ ${field('Code *', 'code', v.code, { errors: e, hint: codeLocked ? 'Code cannot c
   list(req, res, v = {}, e = {}, status = 200) {
     const f = { keyword: String(req.query.keyword || ''), status: String(req.query.status || '') };
     const rows = Promotion.search(f);
-    res.html(layout(req, 'Promotions', `<h1>Manage promotions</h1>
+    res.html(
+      layout(
+        req,
+        'Promotions',
+        `<h1>Manage promotions</h1>
 <form class="toolbar" method="get" action="/admin/promotions">
 <div><label>Keyword</label><input name="keyword" value="${esc(f.keyword)}" placeholder="Promotion code"></div>
-<div>${select('Status', 'status', f.status, [['', 'All statuses'], ['ACTIVE', 'Active'], ['INACTIVE', 'Inactive']])}</div>
+<div>${select('Status', 'status', f.status, [
+          ['', 'All statuses'],
+          ['ACTIVE', 'Active'],
+          ['INACTIVE', 'Inactive'],
+        ])}</div>
 <button class="btn gray">Search</button></form>
 <div class="cols2" style="grid-template-columns:1.6fr 1fr"><div>
-${rows.length ? `<table class="data"><tr><th>Code</th><th class="num">Discount</th><th>Valid</th><th class="num">Used</th><th>Status</th><th></th></tr>
-${rows.map((p) => `<tr><td><b>${esc(p.code)}</b></td><td class="num">${p.discountPercent}%<div class="muted">max ${vnd(p.maxDiscount)}</div></td>
+${
+  rows.length
+    ? `<table class="data"><tr><th>Code</th><th class="num">Discount</th><th>Valid</th><th class="num">Used</th><th>Status</th><th></th></tr>
+${rows
+  .map(
+    (
+      p
+    ) => `<tr><td><b>${esc(p.code)}</b></td><td class="num">${p.discountPercent}%<div class="muted">max ${vnd(p.maxDiscount)}</div></td>
 <td>${fmtDate(p.startDate)} – ${fmtDate(p.endDate)}</td><td class="num">${p.usedCount} / ${p.usageLimit}</td>
 <td>${badge(promoState(p) === 'USED UP' ? 'FAILED' : promoState(p)).replace('FAILED', 'USED UP')}</td>
 <td class="actions"><a class="btn sm gray" href="/admin/promotions/${p.promotionId}/edit">Edit</a>
 <form method="post" action="/admin/promotions/${p.promotionId}/toggle"><button class="btn sm ${p.status === 'ACTIVE' ? 'gray' : ''}">${p.status === 'ACTIVE' ? 'Deactivate' : 'Activate'}</button></form>
-<form method="post" action="/admin/promotions/${p.promotionId}/delete" onsubmit="return confirm('Delete this promotion?')"><button class="btn sm danger">Delete</button></form></td></tr>`).join('')}</table>`
-    : '<div class="card">No promotions found</div>'}</div>
-${PromotionController.form('/admin/promotions', v, e)}</div>`), status);
+<form method="post" action="/admin/promotions/${p.promotionId}/delete" onsubmit="return confirm('Delete this promotion?')"><button class="btn sm danger">Delete</button></form></td></tr>`
+  )
+  .join('')}</table>`
+    : '<div class="card">No promotions found</div>'
+}</div>
+${PromotionController.form('/admin/promotions', v, e)}</div>`
+      ),
+      status
+    );
   },
   add(req, res) {
     const v = PromotionController.read(req.body);
@@ -444,13 +647,26 @@ ${PromotionController.form('/admin/promotions', v, e)}</div>`), status);
   },
   edit(req, res, v = null, e = {}) {
     const p = Promotion.findById(req.params.id);
-    if (!p) { req.flash('error', 'Promotion no longer exists.'); return res.redirect('/admin/promotions'); }
-    res.html(layout(req, 'Edit promotion', `<div class="narrow">${PromotionController.form(`/admin/promotions/${p.promotionId}`, v || p, e, `Edit ${esc(p.code)}`, p)}
-<p class="small"><a href="/admin/promotions">Back to promotions</a></p></div>`), hasErrors(e) ? 400 : 200);
+    if (!p) {
+      req.flash('error', 'Promotion no longer exists.');
+      return res.redirect('/admin/promotions');
+    }
+    res.html(
+      layout(
+        req,
+        'Edit promotion',
+        `<div class="narrow">${PromotionController.form(`/admin/promotions/${p.promotionId}`, v || p, e, `Edit ${esc(p.code)}`, p)}
+<p class="small"><a href="/admin/promotions">Back to promotions</a></p></div>`
+      ),
+      hasErrors(e) ? 400 : 200
+    );
   },
   update(req, res) {
     const p = Promotion.findById(req.params.id);
-    if (!p) { req.flash('error', 'Promotion no longer exists.'); return res.redirect('/admin/promotions'); }
+    if (!p) {
+      req.flash('error', 'Promotion no longer exists.');
+      return res.redirect('/admin/promotions');
+    }
     const v = PromotionController.read(req.body);
     const e = PromotionController.validate(v, p);
     if (hasErrors(e)) return PromotionController.edit(req, res, req.body, e);
@@ -460,9 +676,15 @@ ${PromotionController.form('/admin/promotions', v, e)}</div>`), status);
   },
   remove(req, res) {
     const p = Promotion.findById(req.params.id);
-    if (!p) { req.flash('error', 'Promotion no longer exists.'); return res.redirect('/admin/promotions'); }
+    if (!p) {
+      req.flash('error', 'Promotion no longer exists.');
+      return res.redirect('/admin/promotions');
+    }
     if (p.usedCount > 0) {
-      req.flash('error', `Promotion ${p.code} has been used (${p.usedCount} time(s)) and cannot be deleted. Set status to INACTIVE instead.`);
+      req.flash(
+        'error',
+        `Promotion ${p.code} has been used (${p.usedCount} time(s)) and cannot be deleted. Set status to INACTIVE instead.`
+      );
     } else {
       Promotion.remove(p.promotionId);
       req.flash('success', `Promotion ${p.code} has been deleted.`);
@@ -480,8 +702,12 @@ ${PromotionController.form('/admin/promotions', v, e)}</div>`), status);
   },
 };
 
-// ------------------------------------------------------------ UC17 Manage staff accounts
-const SHIFTS = [['Morning', 'Morning (06:00–14:00)'], ['Evening', 'Evening (14:00–22:00)'], ['Full day', 'Full day']];
+// UC17 Manage staff accounts
+const SHIFTS = [
+  ['Morning', 'Morning (06:00–14:00)'],
+  ['Evening', 'Evening (14:00–22:00)'],
+  ['Full day', 'Full day'],
+];
 const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 const PHONE_RE = /^0\d{9}$/;
 
@@ -499,7 +725,9 @@ ${isNew ? field('Initial password *', 'password', '', { type: 'password', errors
   read: (b) => ({
     fullName: String(b.fullName || '').trim(),
     username: String(b.username || '').trim(),
-    email: String(b.email || '').trim().toLowerCase(),
+    email: String(b.email || '')
+      .trim()
+      .toLowerCase(),
     phone: String(b.phone || '').replace(/[\s.-]/g, ''),
     shift: String(b.shift || 'Morning').trim(),
     password: String(b.password || ''),
@@ -507,20 +735,40 @@ ${isNew ? field('Initial password *', 'password', '', { type: 'password', errors
   list(req, res, v = {}, e = {}, status = 200) {
     const f = { keyword: String(req.query.keyword || ''), status: String(req.query.status || '') };
     const rows = Staff.search(f);
-    res.html(layout(req, 'Staff accounts', `<h1>Manage staff accounts</h1>
+    res.html(
+      layout(
+        req,
+        'Staff accounts',
+        `<h1>Manage staff accounts</h1>
 <form class="toolbar" method="get" action="/admin/staff">
 <div><label>Keyword</label><input name="keyword" value="${esc(f.keyword)}" placeholder="Name, username or email"></div>
-<div>${select('Status', 'status', f.status, [['', 'All statuses'], ['ACTIVE', 'Active'], ['LOCKED', 'Locked']])}</div>
+<div>${select('Status', 'status', f.status, [
+          ['', 'All statuses'],
+          ['ACTIVE', 'Active'],
+          ['LOCKED', 'Locked'],
+        ])}</div>
 <button class="btn gray">Search</button></form>
 <div class="cols2" style="grid-template-columns:1.6fr 1fr"><div>
-${rows.length ? `<table class="data"><tr><th>Name</th><th>Username</th><th>Email</th><th>Shift</th><th>Status</th><th></th></tr>
-${rows.map((s) => `<tr><td><b>${esc(s.fullName)}</b>${s.phone ? `<div class="muted">${esc(s.phone)}</div>` : ''}</td><td>${esc(s.username)}</td><td>${esc(s.email)}</td><td>${esc(s.shift || '')}</td><td>${badge(s.status)}</td>
+${
+  rows.length
+    ? `<table class="data"><tr><th>Name</th><th>Username</th><th>Email</th><th>Shift</th><th>Status</th><th></th></tr>
+${rows
+  .map(
+    (
+      s
+    ) => `<tr><td><b>${esc(s.fullName)}</b>${s.phone ? `<div class="muted">${esc(s.phone)}</div>` : ''}</td><td>${esc(s.username)}</td><td>${esc(s.email)}</td><td>${esc(s.shift || '')}</td><td>${badge(s.status)}</td>
 <td class="actions"><a class="btn sm gray" href="/admin/staff/${s.staffId}/edit">Edit</a>
 <form method="post" action="/admin/staff/${s.staffId}/delete" onsubmit="return confirm('Lock this staff account?')"><button class="btn sm danger">Lock</button></form>
-<form method="post" action="/admin/staff/${s.staffId}/toggle"><button class="btn sm gray">${s.status === 'ACTIVE' ? 'Toggle lock' : 'Unlock'}</button></form></td></tr>`).join('')}</table>`
-    : '<div class="card">No staff found</div>'}
+<form method="post" action="/admin/staff/${s.staffId}/toggle"><button class="btn sm gray">${s.status === 'ACTIVE' ? 'Toggle lock' : 'Unlock'}</button></form></td></tr>`
+  )
+  .join('')}</table>`
+    : '<div class="card">No staff found</div>'
+}
 <p class="muted">Staff accounts are locked instead of deleted, so their booking history is kept.</p></div>
-${StaffController.form('/admin/staff', v, e)}</div>`), status);
+${StaffController.form('/admin/staff', v, e)}</div>`
+      ),
+      status
+    );
   },
   add(req, res) {
     const v = StaffController.read(req.body);
@@ -528,16 +776,21 @@ ${StaffController.form('/admin/staff', v, e)}</div>`), status);
     const e = {};
     if (!v.fullName) e.fullName = 'Please enter the full name.';
     if (!username) e.username = 'Please enter a username.';
-    else if (v.username && v.username.toLowerCase() !== v.email &&
-             (username.includes('@') || PHONE_RE.test(username.replace(/[\s.-]/g, '')))) {
+    else if (
+      v.username &&
+      v.username.toLowerCase() !== v.email &&
+      (username.includes('@') || PHONE_RE.test(username.replace(/[\s.-]/g, '')))
+    ) {
       e.username = 'Use a username that is different from an email or phone number.';
     } else if (Account.existsByUsername(username)) e.username = 'Username already exists.';
     if (!EMAIL_RE.test(v.email)) e.email = 'Please enter a valid email.';
     else if (Account.existsByEmail(v.email)) e.email = 'Email already in use.';
-    if (v.phone && !PHONE_RE.test(v.phone)) e.phone = 'Phone number must have 10 digits and start with 0.';
+    if (v.phone && !PHONE_RE.test(v.phone))
+      e.phone = 'Phone number must have 10 digits and start with 0.';
     else if (v.phone && Staff.phoneUsed(v.phone)) e.phone = 'This phone number is already used.';
     if (!v.shift) e.shift = 'Please select a shift.';
-    if (v.password.length < cfg.MIN_PASSWORD) e.password = `Password must have at least ${cfg.MIN_PASSWORD} characters.`;
+    if (v.password.length < cfg.MIN_PASSWORD)
+      e.password = `Password must have at least ${cfg.MIN_PASSWORD} characters.`;
     if (hasErrors(e)) return StaffController.list(req, res, v, e, 400);
     db.transaction(() => {
       const account = Account.create(v.email, hashPassword(v.password), 'STAFF', username);
@@ -548,20 +801,35 @@ ${StaffController.form('/admin/staff', v, e)}</div>`), status);
   },
   edit(req, res, v = null, e = {}) {
     const s = Staff.findById(req.params.id);
-    if (!s) { req.flash('error', 'Staff member no longer exists.'); return res.redirect('/admin/staff'); }
-    res.html(layout(req, 'Edit staff', `<div class="narrow">${StaffController.form(`/admin/staff/${s.staffId}`, v ? { ...s, ...v } : s, e, false)}
-<p class="small"><a href="/admin/staff">Back to staff</a></p></div>`), hasErrors(e) ? 400 : 200);
+    if (!s) {
+      req.flash('error', 'Staff member no longer exists.');
+      return res.redirect('/admin/staff');
+    }
+    res.html(
+      layout(
+        req,
+        'Edit staff',
+        `<div class="narrow">${StaffController.form(`/admin/staff/${s.staffId}`, v ? { ...s, ...v } : s, e, false)}
+<p class="small"><a href="/admin/staff">Back to staff</a></p></div>`
+      ),
+      hasErrors(e) ? 400 : 200
+    );
   },
   update(req, res) {
     const s = Staff.findById(req.params.id);
-    if (!s) { req.flash('error', 'Staff member no longer exists.'); return res.redirect('/admin/staff'); }
+    if (!s) {
+      req.flash('error', 'Staff member no longer exists.');
+      return res.redirect('/admin/staff');
+    }
     const v = StaffController.read(req.body);
     const e = {};
     if (!v.fullName) e.fullName = 'Please enter the full name.';
     if (!EMAIL_RE.test(v.email)) e.email = 'Please enter a valid email.';
     else if (Account.existsByEmail(v.email, s.accountId)) e.email = 'Email already in use.';
-    if (v.phone && !PHONE_RE.test(v.phone)) e.phone = 'Phone number must have 10 digits and start with 0.';
-    else if (v.phone && Staff.phoneUsed(v.phone, s.staffId)) e.phone = 'This phone number is already used.';
+    if (v.phone && !PHONE_RE.test(v.phone))
+      e.phone = 'Phone number must have 10 digits and start with 0.';
+    else if (v.phone && Staff.phoneUsed(v.phone, s.staffId))
+      e.phone = 'This phone number is already used.';
     if (!v.shift) e.shift = 'Please select a shift.';
     if (hasErrors(e)) return StaffController.edit(req, res, v, e);
     db.transaction(() => {
@@ -573,7 +841,10 @@ ${StaffController.form('/admin/staff', v, e)}</div>`), status);
   },
   lock(req, res) {
     const s = Staff.findById(req.params.id);
-    if (!s) { req.flash('error', 'Staff member no longer exists.'); return res.redirect('/admin/staff'); }
+    if (!s) {
+      req.flash('error', 'Staff member no longer exists.');
+      return res.redirect('/admin/staff');
+    }
     if (s.status === 'LOCKED') {
       req.flash('error', 'Account is already locked.');
     } else {
@@ -585,7 +856,10 @@ ${StaffController.form('/admin/staff', v, e)}</div>`), status);
   },
   toggle(req, res) {
     const s = Staff.findById(req.params.id);
-    if (!s) { req.flash('error', 'Staff member no longer exists.'); return res.redirect('/admin/staff'); }
+    if (!s) {
+      req.flash('error', 'Staff member no longer exists.');
+      return res.redirect('/admin/staff');
+    }
     const status = s.status === 'ACTIVE' ? 'LOCKED' : 'ACTIVE';
     Staff.setAccountStatus(s.accountId, status);
     if (status === 'LOCKED') req.revokeSessions(s.accountId);
@@ -594,7 +868,7 @@ ${StaffController.form('/admin/staff', v, e)}</div>`), status);
   },
 };
 
-// ------------------------------------------------------------ UC18 View revenue report
+// UC18 View revenue report
 const ReportController = {
   range(req) {
     const hasFrom = 'from' in req.query;
@@ -605,22 +879,28 @@ const ReportController = {
     const from = String(req.query.from || '').trim();
     const to = String(req.query.to || '').trim();
     if (!isDate(from) || !isDate(to) || from > to) {
-      return { from, to, error: 'Invalid date range: both From and To dates are required and From must not be after To.' };
+      return {
+        from,
+        to,
+        error:
+          'Invalid date range: both From and To dates are required and From must not be after To.',
+      };
     }
     return { from, to, error: null };
   },
 
   data({ from, to }) {
-    // Convention C2: bookings whose Booking.playDate is within [fromDate, toDate] inclusive.
-    // Convention C3: Payments with status SUCCESS or PARTIALLY_REFUNDED (REFUNDED nets to 0; PENDING/FAILED excluded).
-    const payments = db.prepare(
-      `SELECT p.paymentId, p.bookingId, p.method, p.amount, p.refundAmount, b.playDate, b.channel
+    // Use play date and payments with a positive net balance (C2–C3).
+    const payments = db
+      .prepare(
+        `SELECT p.paymentId, p.bookingId, p.method, p.amount, p.refundAmount, b.playDate, b.channel
        FROM Payment p
        JOIN Booking b ON b.bookingId = p.bookingId
        WHERE b.playDate BETWEEN ? AND ?
          AND p.status IN ('SUCCESS', 'PARTIALLY_REFUNDED')
        ORDER BY b.playDate, p.bookingId, p.paymentId`
-    ).all(from, to);
+      )
+      .all(from, to);
 
     const dayMap = new Map();
     const channelMap = new Map([
@@ -631,7 +911,8 @@ const ReportController = {
 
     for (const p of payments) {
       const net = p.amount - p.refundAmount;
-      if (!dayMap.has(p.playDate)) dayMap.set(p.playDate, { day: p.playDate, income: 0, refunds: 0, net: 0 });
+      if (!dayMap.has(p.playDate))
+        dayMap.set(p.playDate, { day: p.playDate, income: 0, refunds: 0, net: 0 });
       const dRow = dayMap.get(p.playDate);
       dRow.income += p.amount;
       dRow.refunds += p.refundAmount;
@@ -646,12 +927,15 @@ const ReportController = {
       bookingNetMap.set(p.bookingId, (bookingNetMap.get(p.bookingId) || 0) + net);
     }
 
-    // Convention C4: split each booking's net revenue equally among distinct courts in BookingDetail;
-    // rounding remainder goes to the court with the lowest courtId.
-    const courts = db.prepare('SELECT courtId, name, courtType, status FROM Court ORDER BY courtId').all();
+    // Split net revenue by court; give the remainder to the lowest court ID (C4).
+    const courts = db
+      .prepare('SELECT courtId, name, courtType, status FROM Court ORDER BY courtId')
+      .all();
     const courtMap = new Map(courts.map((c) => [c.courtId, { ...c, net: 0, slots: 0 }]));
 
-    const bookingCourtsStmt = db.prepare('SELECT DISTINCT courtId FROM BookingDetail WHERE bookingId = ? ORDER BY courtId ASC');
+    const bookingCourtsStmt = db.prepare(
+      'SELECT DISTINCT courtId FROM BookingDetail WHERE bookingId = ? ORDER BY courtId ASC'
+    );
     for (const [bookingId, bookingNet] of bookingNetMap.entries()) {
       const cIds = bookingCourtsStmt.all(bookingId).map((r) => r.courtId);
       if (!cIds.length) continue;
@@ -663,10 +947,10 @@ const ReportController = {
       });
     }
 
-    // Convention C5: bookedSlots = BookingDetail rows of bookings with status CHECKED_IN or COMPLETED
-    // and playDate in [from, to], on courts whose status is AVAILABLE when the report is viewed.
-    const slotCounts = db.prepare(
-      `SELECT d.courtId, COUNT(*) AS slots
+    // Occupancy counts played slots on currently available courts (C5).
+    const slotCounts = db
+      .prepare(
+        `SELECT d.courtId, COUNT(*) AS slots
        FROM BookingDetail d
        JOIN Booking b ON b.bookingId = d.bookingId
        JOIN Court c ON c.courtId = d.courtId
@@ -674,7 +958,8 @@ const ReportController = {
          AND b.status IN ('CHECKED_IN', 'COMPLETED')
          AND c.status = 'AVAILABLE'
        GROUP BY d.courtId`
-    ).all(from, to);
+      )
+      .all(from, to);
 
     let booked = 0;
     for (const sc of slotCounts) {
@@ -683,7 +968,8 @@ const ReportController = {
       if (entry) entry.slots = sc.slots;
     }
 
-    const dayCount = Math.round((new Date(`${to}T00:00:00`) - new Date(`${from}T00:00:00`)) / 864e5) + 1;
+    const dayCount =
+      Math.round((new Date(`${to}T00:00:00`) - new Date(`${from}T00:00:00`)) / 864e5) + 1;
     const courtCount = courts.filter((c) => c.status === 'AVAILABLE').length;
     const slotCount = Pricing.slots().length;
     const capacity = courtCount * slotCount * dayCount;
@@ -705,23 +991,47 @@ const ReportController = {
     const hasData = payments.length > 0 || booked > 0;
 
     return {
-      from, to, dayCount, courtCount, slotCount, capacity, booked, occupancy,
-      byDay, byChannel, byCourt, income, refunds, net, hasData,
+      from,
+      to,
+      dayCount,
+      courtCount,
+      slotCount,
+      capacity,
+      booked,
+      occupancy,
+      byDay,
+      byChannel,
+      byCourt,
+      income,
+      refunds,
+      net,
+      hasData,
     };
   },
 
   show(req, res) {
     const r = ReportController.range(req);
     if (r.error) {
-      return res.html(layout(req, 'Revenue report', `<h1>Revenue report</h1>
+      return res.html(
+        layout(
+          req,
+          'Revenue report',
+          `<h1>Revenue report</h1>
 <form class="toolbar" method="get" action="/admin/reports"><div><label>From</label><input type="date" name="from" value="${esc(r.from)}"></div>
 <div><label>To</label><input type="date" name="to" value="${esc(r.to)}"></div><button class="btn gray">View</button></form>
-<div class="alert error">${esc(r.error)}</div>`), 400);
+<div class="alert error">${esc(r.error)}</div>`
+        ),
+        400
+      );
     }
 
     const d = ReportController.data(r);
     const maxDay = Math.max(1, ...d.byDay.map((x) => x.net));
-    res.html(layout(req, 'Revenue report', `<h1>Revenue report</h1>
+    res.html(
+      layout(
+        req,
+        'Revenue report',
+        `<h1>Revenue report</h1>
 <form class="toolbar" method="get" action="/admin/reports"><div><label>From</label><input type="date" name="from" value="${r.from}"></div>
 <div><label>To</label><input type="date" name="to" value="${r.to}"></div><button class="btn gray">View</button>
 <a class="btn" href="/admin/reports.xlsx?from=${r.from}&to=${r.to}">Export Excel</a>
@@ -732,14 +1042,25 @@ ${!d.hasData ? '<div class="alert error">No data in the selected range.</div>' :
 <div class="card stat"><b>${d.occupancy.toFixed(2)}%</b><span>Occupancy (${d.booked} / ${d.capacity} slots)</span></div>
 <div class="card stat"><b>${d.courtCount}</b><span>Available courts (${d.dayCount} day(s))</span></div></div>
 <div class="cols2" style="margin-top:18px"><div><h2>Revenue by day (by play date)</h2>
-${d.byDay.length ? `<table class="data"><tr><th>Date</th><th class="num">Income</th><th class="num">Refunds</th><th class="num">Net</th><th style="width:28%"></th></tr>
-${d.byDay.map((x) => `<tr><td>${weekday(x.day)} ${fmtDate(x.day)}</td><td class="num">${vnd(x.income)}</td><td class="num">${x.refunds ? '-' + vnd(x.refunds) : '–'}</td>
-<td class="num"><b>${vnd(x.net)}</b></td><td><div class="bar"><span style="width:${Math.max(0, Math.round(x.net * 100 / maxDay))}%"></span></div></td></tr>`).join('')}</table>`
-    : '<div class="card">No data in the selected range.</div>'}</div>
+${
+  d.byDay.length
+    ? `<table class="data"><tr><th>Date</th><th class="num">Income</th><th class="num">Refunds</th><th class="num">Net</th><th style="width:28%"></th></tr>
+${d.byDay
+  .map(
+    (
+      x
+    ) => `<tr><td>${weekday(x.day)} ${fmtDate(x.day)}</td><td class="num">${vnd(x.income)}</td><td class="num">${x.refunds ? '-' + vnd(x.refunds) : '–'}</td>
+<td class="num"><b>${vnd(x.net)}</b></td><td><div class="bar"><span style="width:${Math.max(0, Math.round((x.net * 100) / maxDay))}%"></span></div></td></tr>`
+  )
+  .join('')}</table>`
+    : '<div class="card">No data in the selected range.</div>'
+}</div>
 <div><h2>By channel</h2><table class="data"><tr><th>Channel</th><th class="num">Bookings</th><th class="num">Net revenue</th></tr>
 ${d.byChannel.map((x) => `<tr><td>${x.channel === 'WALK_IN' ? 'Walk-in' : 'Online'}</td><td class="num">${x.bookings}</td><td class="num">${vnd(x.net)}</td></tr>`).join('')}</table>
 <h2>By court (net revenue split)</h2><table class="data"><tr><th>Court</th><th>Status</th><th class="num">Booked slots</th><th class="num">Net revenue</th></tr>
-${d.byCourt.map((x) => `<tr><td>${esc(x.name)} <span class="muted">${x.courtType.toLowerCase()}</span></td><td>${badge(x.status)}</td><td class="num">${x.slots}</td><td class="num">${vnd(x.net)}</td></tr>`).join('')}</table></div></div>`));
+${d.byCourt.map((x) => `<tr><td>${esc(x.name)} <span class="muted">${x.courtType.toLowerCase()}</span></td><td>${badge(x.status)}</td><td class="num">${x.slots}</td><td class="num">${vnd(x.net)}</td></tr>`).join('')}</table></div></div>`
+      )
+    );
   },
 
   xlsx(req, res) {
@@ -800,7 +1121,9 @@ ${d.byCourt.map((x) => `<tr><td>${esc(x.name)} <span class="muted">${x.courtType
     } catch (err) {
       console.error(err);
       req.flash('error', 'Export failed, please retry.');
-      return res.redirect(`/admin/reports?from=${encodeURIComponent(r.from)}&to=${encodeURIComponent(r.to)}`);
+      return res.redirect(
+        `/admin/reports?from=${encodeURIComponent(r.from)}&to=${encodeURIComponent(r.to)}`
+      );
     }
   },
 
@@ -814,11 +1137,17 @@ ${d.byCourt.map((x) => `<tr><td>${esc(x.name)} <span class="muted">${x.courtType
     const lines = [
       ['Play Date', 'Income (VND)', 'Refunds (VND)', 'Net (VND)'],
       ...d.byDay.map((x) => [x.day, x.income, x.refunds, x.net]),
-      [], ['Total', d.income, d.refunds, d.net],
-      [], ['Court', 'Booked slots', 'Net (VND)'],
+      [],
+      ['Total', d.income, d.refunds, d.net],
+      [],
+      ['Court', 'Booked slots', 'Net (VND)'],
       ...d.byCourt.map((x) => [x.name, x.slots, x.net]),
     ];
-    const body = '\uFEFF' + lines.map((l) => l.map((c) => `"${String(c ?? '').replace(/"/g, '""')}"`).join(',')).join('\r\n');
+    const body =
+      '\uFEFF' +
+      lines
+        .map((l) => l.map((c) => `"${String(c ?? '').replace(/"/g, '""')}"`).join(','))
+        .join('\r\n');
     return res.download(`picklehub_revenue_${r.from}_${r.to}.csv`, body);
   },
 };
@@ -841,7 +1170,9 @@ module.exports = function register(app) {
   app.post('/admin/slots/:id', OWNER, PricingController.updateSlot);
   app.post('/admin/slots/:id/delete', OWNER, fresh, PricingController.deleteSlot);
   app.post('/admin/prices/rules', OWNER, PricingController.addRule);
-  app.get('/admin/prices/rules/:id/edit', OWNER, (req, res) => PricingController.editRule(req, res));
+  app.get('/admin/prices/rules/:id/edit', OWNER, (req, res) =>
+    PricingController.editRule(req, res)
+  );
   app.post('/admin/prices/rules/:id', OWNER, PricingController.updateRule);
   app.post('/admin/prices/rules/:id/delete', OWNER, PricingController.deleteRule);
 

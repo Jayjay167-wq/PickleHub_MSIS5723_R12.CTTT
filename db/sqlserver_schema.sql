@@ -1,12 +1,8 @@
--- ============================================================================
--- PickleHub - SQL Server Schema (T-SQL)
--- Task T4.6 | Aligned with Chapter 3, Section 3.4 & 3.6 (Tables 3.11 - 3.25)
--- Owner: Khoa (P4_Admin)
--- ============================================================================
+-- SQL Server reference schema. Run in a dedicated database.
 SET NOCOUNT ON;
 GO
 
--- Clean drop in reverse FK order for re-runnable setup
+-- Drop child tables first when recreating the schema.
 IF OBJECT_ID('dbo.Review', 'U') IS NOT NULL DROP TABLE dbo.Review;
 IF OBJECT_ID('dbo.PaymentCallback', 'U') IS NOT NULL DROP TABLE dbo.PaymentCallback;
 IF OBJECT_ID('dbo.Payment', 'U') IS NOT NULL DROP TABLE dbo.Payment;
@@ -162,7 +158,7 @@ CREATE TABLE dbo.Review (
   CONSTRAINT UQ_Review_BookingCourt UNIQUE (bookingId, courtId)
 );
 
--- Section 3.6.4 - Supporting indexes for BR02 double-booking lock & UC18 reporting
+-- Support slot lookups and date-based reports.
 CREATE INDEX IX_BookingDetail_CourtSlot ON dbo.BookingDetail (courtId, slotId) INCLUDE (bookingId);
 CREATE INDEX IX_Booking_PlayDateStatus  ON dbo.Booking (playDate, status);
 GO

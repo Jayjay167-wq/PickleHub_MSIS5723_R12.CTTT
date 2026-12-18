@@ -1,6 +1,4 @@
--- PickleHub relational schema (SQLite runtime), mapped from Entity class diagram (Entities.mfj)
--- and aligned with Chapter 3 Data Dictionary (Tables 3.12 - 3.23).
--- Owner of this file: Khoa (P4). Other members ask Khoa before changing a table.
+-- SQLite schema used by the application.
 PRAGMA foreign_keys = ON;
 
 CREATE TABLE Account (
@@ -96,8 +94,7 @@ CREATE TABLE BookingDetail (
   price      INTEGER NOT NULL CHECK (price >= 0),
   UNIQUE (bookingId, courtId, slotId)
 );
--- BR02 cannot be a simple UNIQUE key here because playDate is stored in Booking and only some statuses hold a slot.
--- The conflict check (court + playDate + slot) runs inside a BEGIN IMMEDIATE transaction (see core/db.js).
+-- BR02: the booking transaction checks active holds by court, play date, and slot.
 CREATE INDEX idx_detail_slot ON BookingDetail (courtId, slotId);
 
 CREATE TABLE Payment (
