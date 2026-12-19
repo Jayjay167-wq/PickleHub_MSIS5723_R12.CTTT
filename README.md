@@ -37,7 +37,7 @@ Mã khuyến mãi: `PICKLE10` (giảm 10%, tối đa 50.000 ₫). `OPENING20` đ
 | UC | Chức năng | Đường dẫn | Vai trò |
 |---|---|---|---|
 | UC01 | Đăng ký | /register | Guest |
-| UC02 | Đăng nhập (email hoặc SĐT), chuyển trang theo role | /sign-in | Tất cả |
+| UC02 | Đăng nhập (email, SĐT hoặc username), chuyển trang theo role | /sign-in | Tất cả |
 | UC03 | Quên mật khẩu bằng OTP (không cần đăng nhập) | /forgot-password | Customer, Staff, Owner |
 | UC04 | Hồ sơ, đổi mật khẩu | /profile | Customer |
 | UC05 | Tìm sân theo ngày, khung giờ, loại sân | /courts | Guest |
@@ -53,7 +53,7 @@ Mã khuyến mãi: `PICKLE10` (giảm 10%, tối đa 50.000 ₫). `OPENING20` đ
 | UC15 | Khung giờ và bảng giá | /admin/prices | Owner |
 | UC16 | Mã khuyến mãi | /admin/promotions | Owner |
 | UC17 | Tài khoản nhân viên, khóa/mở | /admin/staff | Owner |
-| UC18 | Báo cáo doanh thu, tỉ lệ lấp đầy, xuất CSV (mở bằng Excel) | /admin/reports | Owner |
+| UC18 | Báo cáo doanh thu, tỉ lệ lấp đầy, xuất Excel (.xlsx) hoặc CSV | /admin/reports | Owner |
 
 Business rule BR01–BR10 nằm trong `core/config.js` và được áp dụng ở các model / module tương ứng
 (giữ chỗ 10 phút theo holdExpiresAt, chống đặt trùng trong transaction có khóa, hoàn tiền 100% / 50% / không hủy, check-in, đánh giá mỗi sân một lần, khuyến mãi, mật khẩu & OTP dạng hash dùng một lần, sân bảo trì, không xóa sân/khung giờ đang có booking, callback thanh toán idempotent và hoàn tiền khi thanh toán đến muộn).
@@ -65,14 +65,14 @@ Business rule BR01–BR10 nằm trong `core/config.js` và được áp dụng �
 - Mã OTP hiện luôn trên màn hình (không gửi email thật; email chỉ in ra terminal).
 - Nhân viên check-in được bất kỳ lúc nào trong ngày chơi (không bắt đúng khung 15 phút của BR04).
 
-Đổi thành `false` để áp dụng đầy đủ mọi quy tắc.
+Đặt `PICKLEHUB_DEMO_MODE=false` để áp dụng đúng cửa sổ check-in. Reset mật khẩu chỉ dùng trong chế độ demo cho tới khi có dịch vụ gửi email thật.
 
 ### Gợi ý kịch bản demo (khoảng 5 phút)
 
 1. Customer `an.nguyen@gmail.com`: Book a court → chọn 2 ô ngày mai → Continue → nhập `PICKLE10` → Confirm & pay → chọn MoMo → bấm "Cancel / fail payment" (thất bại) → Pay now lại → "Confirm payment" → My bookings thấy CONFIRMED.
 2. Ở My bookings: hủy booking ngày kia (hoàn 100%), đánh giá một booking COMPLETED.
 3. Staff `staff@picklehub.vn`: Front desk → Check in booking hôm nay → tạo Walk-in booking.
-4. Owner `owner@picklehub.vn`: thêm sân, sửa giá, thêm mã khuyến mãi, khóa nhân viên, xem Reports và xuất CSV.
+4. Owner `owner@picklehub.vn`: thêm sân, sửa giá, thêm mã khuyến mãi, khóa nhân viên, xem Reports và xuất Excel.
 
 ## 3. Cấu trúc (theo mô hình Boundary – Control – Entity của báo cáo)
 
@@ -106,8 +106,17 @@ nhánh phụ EXPIRED (quá 10 phút chưa thanh toán), CANCELLED, NO_SHOW (xử
 npm test
 ```
 
-Chạy server thật trên một database tạm và thử 42 test case qua HTTP (giống người dùng bấm trên trình duyệt):
-đủ 18 use case, BR01–BR10, phân quyền và mở được mọi trang. Database demo trong `data/` không bị ảnh hưởng.
+Bộ test chạy server thật trên SQLite tạm, dùng HTTP để kiểm tra UC01–UC18, BR01–BR10 và phân quyền.
+Database demo trong `data/` không bị ảnh hưởng. Số ca và kết quả thực tế được in khi chạy `npm test`.
+
+### Database
+
+Ứng dụng dùng `db/schema.sql` và `db/seed.js` cho SQLite. Khi mở database SQLite cũ của PickleHub 2.0,
+ứng dụng giữ lại bản ghi hiện có và cập nhật bảng Staff để hỗ trợ số điện thoại tùy chọn.
+`npm run reset-db` xóa dữ liệu demo và chỉ dành cho trường hợp muốn làm mới dữ liệu.
+
+Để kiểm tra thiết kế trên SQL Server, chạy `db/sqlserver_schema.sql` rồi `db/sqlserver_seed.sql` trong
+một database kiểm thử riêng. Script schema tạo lại các bảng PickleHub. Ứng dụng web dùng SQLite khi chạy.
 
 ## 5. Thay đổi so với bản 1 (theo bản phân công 22/11)
 

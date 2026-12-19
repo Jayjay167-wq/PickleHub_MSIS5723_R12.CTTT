@@ -1,11 +1,11 @@
-// Minimal pure-Node OOXML (.xlsx) generator using built-in node:zlib (no external dependencies).
+// Write an .xlsx workbook from worksheet rows.
 const zlib = require('node:zlib');
 
 const CRC_TABLE = (() => {
   const t = new Uint32Array(256);
   for (let i = 0; i < 256; i++) {
     let c = i;
-    for (let k = 0; k < 8; k++) c = (c & 1) ? (0xedb88320 ^ (c >>> 1)) : (c >>> 1);
+    for (let k = 0; k < 8; k++) c = c & 1 ? 0xedb88320 ^ (c >>> 1) : c >>> 1;
     t[i] = c >>> 0;
   }
   return t;
@@ -32,7 +32,7 @@ function buildZip(entries) {
     local.writeUInt32LE(0x04034b50, 0);
     local.writeUInt16LE(20, 4);
     local.writeUInt16LE(0x0800, 6); // UTF-8 filenames
-    local.writeUInt16LE(8, 8);      // Deflate
+    local.writeUInt16LE(8, 8); // Deflate
     local.writeUInt16LE(0, 10);
     local.writeUInt16LE(0x5421, 12);
     local.writeUInt32LE(crc, 14);
@@ -81,9 +81,13 @@ function buildZip(entries) {
   return Buffer.concat([...locals, cdBuf, eocd]);
 }
 
-const xmlEsc = (v) => String(v ?? '')
-  .replace(/[\u0000-\u0008\u000B\u000C\u000E-\u001F]/g, '')
-  .replace(/[&<>'"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', "'": '&apos;', '"': '&quot;' }[c]));
+const xmlEsc = (v) =>
+  String(v ?? '')
+    .replace(/[\u0000-\u0008\u000B\u000C\u000E-\u001F]/g, '')
+    .replace(
+      /[&<>'"]/g,
+      (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', "'": '&apos;', '"': '&quot;' })[c]
+    );
 
 function colName(idx) {
   let n = idx + 1;
@@ -97,24 +101,33 @@ function colName(idx) {
 }
 
 function sheetXml(rows) {
-  const body = rows.map((row, rIdx) => {
-    const rNum = rIdx + 1;
-    const style = rIdx === 0 ? ' s="1"' : '';
-    const cells = row.map((val, cIdx) => {
-      if (val === null || val === undefined || val === '') return '';
-      const ref = `${colName(cIdx)}${rNum}`;
-      if (typeof val === 'number' && Number.isFinite(val)) return `<c r="${ref}"${style}><v>${val}</v></c>`;
-      return `<c r="${ref}" t="inlineStr"${style}><is><t xml:space="preserve">${xmlEsc(val)}</t></is></c>`;
-    }).filter(Boolean).join('');
-    return `<row r="${rNum}">${cells}</row>`;
-  }).join('');
+  const body = rows
+    .map((row, rIdx) => {
+      const rNum = rIdx + 1;
+      const style = rIdx === 0 ? ' s="1"' : '';
+      const cells = row
+        .map((val, cIdx) => {
+          if (val === null || val === undefined || val === '') return '';
+          const ref = `${colName(cIdx)}${rNum}`;
+          if (typeof val === 'number' && Number.isFinite(val))
+            return `<c r="${ref}"${style}><v>${val}</v></c>`;
+          return `<c r="${ref}" t="inlineStr"${style}><is><t xml:space="preserve">${xmlEsc(val)}</t></is></c>`;
+        })
+        .filter(Boolean)
+        .join('');
+      return `<row r="${rNum}">${cells}</row>`;
+    })
+    .join('');
 
   return `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
 <worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"><sheetData>${body}</sheetData></worksheet>`;
 }
 
 function safeSheetName(name, fallback) {
-  const cleaned = String(name || fallback).replace(/[\\/?*[\]:]/g, ' ').trim().slice(0, 31);
+  const cleaned = String(name || fallback)
+    .replace(/[\\/?*[\]:]/g, ' ')
+    .trim()
+    .slice(0, 31);
   return cleaned || fallback;
 }
 
@@ -124,12 +137,19 @@ function safeSheetName(name, fallback) {
  * @returns {Buffer}
  */
 function buildXlsx(sheets) {
-  if (!Array.isArray(sheets) || sheets.length === 0) throw new Error('At least one sheet is required');
-  const normSheets = sheets.map((s, i) => ({ name: safeSheetName(s.name, `Sheet${i + 1}`), rows: s.rows || [] }));
+  if (!Array.isArray(sheets) || sheets.length === 0)
+    throw new Error('At least one sheet is required');
+  const normSheets = sheets.map((s, i) => ({
+    name: safeSheetName(s.name, `Sheet${i + 1}`),
+    rows: s.rows || [],
+  }));
 
-  const overrides = normSheets.map((_, i) =>
-    `<Override PartName="/xl/worksheets/sheet${i + 1}.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.worksheet+xml"/>`
-  ).join('');
+  const overrides = normSheets
+    .map(
+      (_, i) =>
+        `<Override PartName="/xl/worksheets/sheet${i + 1}.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.worksheet+xml"/>`
+    )
+    .join('');
 
   const contentTypes = `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
 <Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types">
@@ -177,7 +197,10 @@ function buildXlsx(sheets) {
     { name: 'xl/workbook.xml', data: workbook },
     { name: 'xl/_rels/workbook.xml.rels', data: wbRels },
     { name: 'xl/styles.xml', data: styles },
-    ...normSheets.map((s, i) => ({ name: `xl/worksheets/sheet${i + 1}.xml`, data: sheetXml(s.rows) })),
+    ...normSheets.map((s, i) => ({
+      name: `xl/worksheets/sheet${i + 1}.xml`,
+      data: sheetXml(s.rows),
+    })),
   ];
 
   return buildZip(entries);

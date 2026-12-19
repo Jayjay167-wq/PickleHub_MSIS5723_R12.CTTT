@@ -1,16 +1,13 @@
--- ============================================================================
--- PickleHub - SQL Server Seed Script (T-SQL)
--- Task T4.6 | Sample data covering OWNER, STAFF, CUSTOMER roles & UC01-UC18
--- Owner: Khoa (P4_Admin)
--- ============================================================================
+-- SQL Server fixtures for the reference schema.
 SET NOCOUNT ON;
+SET XACT_ABORT ON;
 BEGIN TRANSACTION;
 
 DECLARE @Today DATE = CAST(SYSDATETIME() AS DATE);
 DECLARE @Now   DATETIME2(0) = SYSDATETIME();
 
 -- 1. Accounts (OWNER, STAFF active + locked, CUSTOMER)
--- Password hashes below are placeholder SHA/scrypt-format hashes for demo documentation
+-- The reference credentials are placeholders.
 INSERT INTO dbo.Account (username, passwordHash, role, status, email) VALUES
   (N'owner@picklehub.vn',  N'$demo$Owner@123',    'OWNER',    'ACTIVE', N'owner@picklehub.vn'),
   (N'staff@picklehub.vn',  N'$demo$Staff@123',    'STAFF',    'ACTIVE', N'staff@picklehub.vn'),
@@ -159,7 +156,7 @@ INSERT INTO dbo.BookingDetail (bookingId, courtId, slotId, price) VALUES
 INSERT INTO dbo.Payment (bookingId, method, amount, refundAmount, status, transactionCode, paidAt) VALUES
   (@B7, 'VNPAY', 400000.00, 0.00, 'SUCCESS', 'TX100007', @Now);
 
--- B8: EXPIRED + FAILED payment and NO_SHOW booking (excluded from UC18 revenue/occupancy)
+-- Expired booking with a failed payment.
 INSERT INTO dbo.Booking (customerId, playDate, channel, totalAmount, discountAmount, status, createdAt, holdExpiresAt)
 VALUES (@C3, DATEADD(DAY, -3, @Today), 'ONLINE', 150000.00, 0.00, 'EXPIRED', DATEADD(DAY, -4, @Now), NULL);
 DECLARE @B8 INT = SCOPE_IDENTITY();
