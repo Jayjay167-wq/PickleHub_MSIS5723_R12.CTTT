@@ -40,15 +40,30 @@ a {
   gap: 20px;
   flex-wrap: wrap;
 }
+.nav nav {
+  gap: 8px;
+}
 .nav nav > a:not(.btn) {
   color: #4a5560;
   text-decoration: none;
   font-size: 14px;
+  padding: 7px 12px;
+  border: 1.5px solid transparent;
+  border-radius: 8px;
 }
-.nav nav > a:hover {
+.nav nav > a:not(.btn):hover {
   color: #1b7f4b;
+  background: #f1f8f4;
+}
+/* Menu item of the page the user is on */
+.nav nav > a.active {
+  color: #1b7f4b;
+  font-weight: 700;
+  background: #e6f4ec;
+  border-color: #1b7f4b;
 }
 .who {
+  margin-left: 8px;
   font-size: 13px;
   color: #1b6b40;
   font-weight: 700;
@@ -625,4 +640,214 @@ table.data th.num {
 table.data td.num,
 table.data th.num {
   white-space: nowrap;
+}
+
+/* ===== Decoration layer: pickleball look (colours, court lines, ball) ===== */
+:root {
+  --green: #1b7f4b;
+  --green-dark: #0f5132;
+  --green-soft: #e6f4ec;
+  --ball: #f2c200;
+  --ink: #1f2933;
+}
+body {
+  background-color: #f2f6f1;
+  background-image: radial-gradient(#dbe7dc 1px, transparent 1px);
+  background-size: 22px 22px;
+}
+/* Top bar: sticky, accent stripe, soft shadow */
+.nav {
+  position: sticky;
+  top: 0;
+  z-index: 20;
+  border-top: 4px solid var(--green);
+  box-shadow: 0 2px 12px rgba(15, 81, 50, 0.08);
+  background: rgba(255, 255, 255, 0.96);
+}
+.logo {
+  display: inline-flex;
+  align-items: center;
+}
+/* Pickleball icon next to the logo */
+.logo::before {
+  content: '';
+  width: 26px;
+  height: 26px;
+  border-radius: 50%;
+  background:
+    radial-gradient(circle at 30% 30%, #fff8c4 0 3px, transparent 3.5px),
+    radial-gradient(circle at 62% 28%, #c79f00 0 2px, transparent 2.5px),
+    radial-gradient(circle at 40% 62%, #c79f00 0 2px, transparent 2.5px),
+    radial-gradient(circle at 72% 64%, #c79f00 0 2px, transparent 2.5px),
+    radial-gradient(circle at 22% 48%, #c79f00 0 1.6px, transparent 2px),
+    var(--ball);
+  box-shadow: inset -3px -3px 0 rgba(0, 0, 0, 0.12);
+  margin-right: 9px;
+}
+/* Page titles with a short ball-yellow underline */
+.container > h1,
+.container > .head h1 {
+  position: relative;
+  padding-bottom: 10px;
+  margin-bottom: 14px;
+}
+.container > h1::after {
+  content: '';
+  position: absolute;
+  left: 0;
+  bottom: 0;
+  width: 48px;
+  height: 4px;
+  border-radius: 2px;
+  background: var(--ball);
+}
+/* Cards: rounder, soft shadow, lift on hover */
+.card {
+  border-radius: 14px;
+  border-color: #e1e8e2;
+  box-shadow: 0 1px 3px rgba(15, 81, 50, 0.06), 0 6px 18px rgba(15, 81, 50, 0.05);
+}
+.grid > .card {
+  transition: transform 0.15s ease, box-shadow 0.15s ease;
+}
+.grid > .card:hover {
+  transform: translateY(-3px);
+  box-shadow: 0 10px 26px rgba(15, 81, 50, 0.12);
+}
+/* Court cards on the home page get a little court drawing on top */
+.banner + h2 + .grid > .card {
+  padding-top: 0;
+  overflow: hidden;
+}
+.banner + h2 + .grid > .card::before {
+  content: '';
+  display: block;
+  height: 74px;
+  margin: 0 -20px 14px;
+  background:
+    linear-gradient(#fff, #fff) center / 2px 100% no-repeat,
+    linear-gradient(#fff, #fff) center 30% / 100% 2px no-repeat,
+    linear-gradient(#fff, #fff) center 70% / 100% 2px no-repeat,
+    linear-gradient(135deg, #2f9a63, #1b7f4b);
+  border-bottom: 4px solid var(--ball);
+}
+/* Home banner: court lines and a big ball */
+.banner {
+  position: relative;
+  overflow: hidden;
+  padding: 48px 44px;
+  background:
+    linear-gradient(rgba(255, 255, 255, 0.14), rgba(255, 255, 255, 0.14)) 62% 0 / 2px 100% no-repeat,
+    linear-gradient(rgba(255, 255, 255, 0.14), rgba(255, 255, 255, 0.14)) 0 88% / 100% 2px no-repeat,
+    linear-gradient(160deg, #1f8f55, #0f5132);
+  box-shadow: 0 12px 30px rgba(15, 81, 50, 0.25);
+}
+.banner::after {
+  content: '';
+  position: absolute;
+  right: -40px;
+  bottom: -50px;
+  width: 190px;
+  height: 190px;
+  border-radius: 50%;
+  background:
+    radial-gradient(circle at 35% 30%, #c79f00 0 9px, transparent 10px),
+    radial-gradient(circle at 65% 35%, #c79f00 0 9px, transparent 10px),
+    radial-gradient(circle at 45% 65%, #c79f00 0 9px, transparent 10px),
+    radial-gradient(circle at 75% 70%, #c79f00 0 9px, transparent 10px),
+    radial-gradient(circle at 20% 55%, #c79f00 0 7px, transparent 8px),
+    var(--ball);
+  opacity: 0.9;
+  box-shadow: inset -12px -12px 0 rgba(0, 0, 0, 0.1);
+}
+.banner h1 {
+  font-size: 34px;
+  max-width: 70%;
+}
+.banner .btn {
+  box-shadow: 0 6px 14px rgba(0, 0, 0, 0.2);
+}
+/* Sign-in hero: court lines */
+.split .hero {
+  background:
+    linear-gradient(rgba(255, 255, 255, 0.12), rgba(255, 255, 255, 0.12)) 50% 0 / 2px 100% no-repeat,
+    linear-gradient(rgba(255, 255, 255, 0.12), rgba(255, 255, 255, 0.12)) 0 30% / 100% 2px no-repeat,
+    linear-gradient(rgba(255, 255, 255, 0.12), rgba(255, 255, 255, 0.12)) 0 70% / 100% 2px no-repeat,
+    linear-gradient(160deg, #1f8f55, #0f5132);
+}
+/* Buttons */
+.btn {
+  border-radius: 9px;
+  transition: background 0.15s ease, box-shadow 0.15s ease, transform 0.1s ease;
+}
+.btn:not(.ghost):not(.gray):hover {
+  box-shadow: 0 4px 12px rgba(27, 127, 75, 0.25);
+}
+.btn:active {
+  transform: translateY(1px);
+}
+/* Tables */
+table.data {
+  border-radius: 12px;
+  overflow: hidden;
+}
+table.data th {
+  background: var(--green-soft);
+  color: var(--green-dark);
+}
+table.data tbody tr:nth-child(even) td,
+table.data tr:nth-child(odd):not(:first-child) td {
+  background: #fbfdfb;
+}
+table.data tr:hover td {
+  background: #f1f8f4;
+}
+/* KPI cards: coloured edge, big green number */
+.card.stat {
+  border-left: 5px solid var(--green);
+}
+.grid > .card.stat:nth-child(2) {
+  border-left-color: var(--ball);
+}
+.grid > .card.stat:nth-child(3) {
+  border-left-color: #2f80c7;
+}
+.grid > .card.stat:nth-child(4) {
+  border-left-color: #e0703a;
+}
+.stat b {
+  color: var(--green-dark);
+}
+/* Availability grid */
+.cell.free {
+  transition: background 0.12s ease, transform 0.12s ease;
+}
+.cell.free:hover {
+  background: #cdeedb;
+  transform: scale(1.03);
+}
+.cell.taken {
+  background: repeating-linear-gradient(45deg, #f1f3f5 0 6px, #e7eaee 6px 12px);
+}
+/* Form focus */
+.form input:focus,
+.form select:focus,
+.form textarea:focus {
+  border-color: var(--green);
+  box-shadow: 0 0 0 3px rgba(27, 127, 75, 0.15);
+  outline: none;
+}
+/* Footer band */
+footer {
+  margin-top: 24px;
+  background: var(--green-dark);
+  color: #cfe6d8;
+  font-size: 13px;
+  padding: 20px;
+  border-top: 4px solid var(--ball);
+}
+@media (prefers-reduced-motion: reduce) {
+  * {
+    transition: none !important;
+  }
 }
