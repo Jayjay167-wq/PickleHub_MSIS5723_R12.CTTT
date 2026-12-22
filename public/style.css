@@ -760,12 +760,54 @@ body {
   opacity: 0.9;
   box-shadow: inset -12px -12px 0 rgba(0, 0, 0, 0.1);
 }
+.banner h1,
+.banner p {
+  max-width: 68%;
+  position: relative;
+  z-index: 1;
+}
 .banner h1 {
   font-size: 34px;
-  max-width: 70%;
 }
 .banner .btn {
   box-shadow: 0 6px 14px rgba(0, 0, 0, 0.2);
+}
+@media (max-width: 700px) {
+  .banner::after {
+    width: 120px;
+    height: 120px;
+    right: -40px;
+    bottom: -40px;
+  }
+  .banner h1,
+  .banner p {
+    max-width: 100%;
+  }
+}
+/* Court cards on the home page open the availability grid for that court type */
+a.court-card {
+  display: flex;
+  flex-direction: column;
+  color: inherit;
+  text-decoration: none;
+  cursor: pointer;
+}
+a.court-card .tag {
+  align-self: flex-start;
+}
+a.court-card:focus-visible {
+  outline: 3px solid var(--ball);
+  outline-offset: 2px;
+}
+a.court-card .go {
+  margin-top: auto;
+  padding-top: 12px;
+  font-size: 14px;
+  font-weight: 700;
+  color: var(--green);
+}
+a.court-card:hover .go {
+  text-decoration: underline;
 }
 /* Sign-in hero: court lines */
 .split .hero {
