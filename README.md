@@ -1,4 +1,4 @@
-# PickleHub – Website đặt sân Pickleball (đồ án IS201)
+# PickleHub – Website đặt sân Pickleball (Project MSIS5723.R12.CTTT)
 
 > **Phiên bản 2.0 (27/11/2026)** – cập nhật theo bản phân công 22/11 (xem mục 4 "Thay đổi so với bản 1").
 
@@ -67,7 +67,7 @@ Business rule BR01–BR10 nằm trong `core/config.js` và được áp dụng �
 
 Đặt `PICKLEHUB_DEMO_MODE=false` để áp dụng đúng cửa sổ check-in. Reset mật khẩu chỉ dùng trong chế độ demo cho tới khi có dịch vụ gửi email thật.
 
-### Gợi ý kịch bản demo (khoảng 5 phút)
+### Demo (khoảng 5 phút)
 
 1. Customer `an.nguyen@gmail.com`: Book a court → chọn 2 ô ngày mai → Continue → nhập `PICKLE10` → Confirm & pay → chọn MoMo → bấm "Cancel / fail payment" (thất bại) → Pay now lại → "Confirm payment" → My bookings thấy CONFIRMED.
 2. Ở My bookings: hủy booking ngày kia (hoàn 100%), đánh giá một booking COMPLETED.
