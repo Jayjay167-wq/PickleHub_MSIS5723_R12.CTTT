@@ -36,12 +36,13 @@ function home(req, res) {
 <h2>Our courts</h2><div class="grid">${courts
         .map(
           (c) => `
-<div class="card"><h3>${esc(c.name)}</h3><span class="tag">${esc(c.courtType)}</span>
+<a class="card court-card" href="/availability?type=${encodeURIComponent(c.courtType)}" aria-label="View free slots for ${esc(c.name)}"><h3>${esc(c.name)}</h3><span class="tag">${esc(c.courtType)}</span>
 <p>${esc(c.description)}</p><p class="muted">${c.reviewCount ? `${stars(c.avgRating)} ${c.avgRating} (${c.reviewCount} reviews)` : 'No reviews yet'}</p>
 ${Review.latestByCourt(c.courtId, 1)
   .map((r) => `<div class="review">“${esc(r.comment)}” – ${esc(r.fullName)}</div>`)
   .join('')}
-</div>`
+<span class="go">View free slots →</span>
+</a>`
         )
         .join('')}</div>`
     )
